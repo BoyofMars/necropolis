@@ -141,6 +141,62 @@ pub(crate) fn now_secs() -> u64 {
     env::block_timestamp() / 1_000_000_000
 }
 
+/// The longest staleness an owner may allow for the SOL/USD price.
+const MAX_PRICE_AGE_SECS: u32 = 3_600;
+
+/// The markets a network starts with. pump.fun, PumpSwap and the Pyth receiver
+/// keep their program ids on Solana devnet; Raydium's devnet programs differ.
+/// The Pyth SOL/USD push feed has the same feed id on both.
+pub(crate) fn default_market_config(network: Network) -> MarketConfig {
+    let venue = |venue, program: &str| VenueProgram { venue, program: program.into() };
+    let pump = [
+        venue(Venue::PumpSwap, "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"),
+        venue(Venue::PumpCurve, "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"),
+    ];
+    let sol_usd = Some(SolUsdFeed {
+        receiver: "rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ".into(),
+        feed_id: "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d".into(),
+        max_age_secs: 600,
+    });
+    match network {
+        Network::Mainnet => MarketConfig {
+            venues: [
+                venue(Venue::RaydiumCpmm, "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C"),
+                venue(Venue::RaydiumAmmV4, "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"),
+            ]
+            .into_iter()
+            .chain(pump)
+            .collect(),
+            stable_mints: vec![
+                StableMint { mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v".into(), decimals: 6 },
+                StableMint { mint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB".into(), decimals: 6 },
+            ],
+            sol_usd,
+        },
+        // no stablecoin on devnet until the owner sets one
+        Network::Testnet => MarketConfig {
+            venues: [
+                venue(Venue::RaydiumCpmm, "DRaycpLY18LhpbydsBWbVJtxpNv9oXPgjRSfpF2bWpYb"),
+                venue(Venue::RaydiumAmmV4, "HWy1jotHpo6UqeQxx49dpYYdQB8wj9Qk9MdxwjLvDHB8"),
+            ]
+            .into_iter()
+            .chain(pump)
+            .collect(),
+            stable_mints: vec![],
+            sol_usd,
+        },
+    }
+}
+
+/// The reader's view of a configured SOL/USD feed. Panics on a malformed one.
+fn sol_feed(f: &SolUsdFeed) -> market::SolFeed {
+    let feed_id: [u8; 32] = hex::decode(f.feed_id.trim_start_matches("0x"))
+        .ok()
+        .and_then(|v| v.try_into().ok())
+        .unwrap_or_else(|| fail("feed_id must be 32 bytes of hex"));
+    market::SolFeed { owner: solana::b58(&f.receiver).unwrap_or_else(|e| fail(e)), feed_id, max_age_secs: f.max_age_secs as u64 }
+}
+
 fn fail(msg: &str) -> ! {
     env::panic_str(msg)
 }
@@ -453,12 +509,16 @@ impl Contract {
     }
 
     /// Report vital signs for a plot whose market the NEAR MPC network reads
-    /// from Solana. `accounts` are the coroner's copies of [pool, token vault,
-    /// quote vault, token mint]. The contract checks them, computes liquidity,
-    /// price and market cap itself, and sends their hash to the MPC network as
-    /// the expected answer. The rite runs only if the MPC network independently
-    /// read exactly that state. The coroner's own liquidity, price and market
-    /// cap are discarded; only its volume and trader counts are used.
+    /// from Solana. `pool` is the market account (a pool, or a pump.fun bonding
+    /// curve); `accounts` are the coroner's copies of what the venue reads: a
+    /// pool's [pool, token vault, quote vault, token mint], or a curve's
+    /// [curve, token mint]. A SOL-quoted market appends the Pyth SOL/USD
+    /// account named by `price_feed`. The contract checks them, computes
+    /// liquidity, price and market cap itself, and sends their hash to the MPC
+    /// network as the expected answer. The rite runs only if the MPC network
+    /// independently read exactly that state. The coroner's own liquidity,
+    /// price and market cap are discarded; only its volume and trader counts
+    /// are used.
     pub fn observe_market(
         &mut self,
         plot_id: String,
@@ -466,9 +526,10 @@ impl Contract {
         pool: String,
         anchor_tx: String,
         accounts: Vec<AccountSnapshot>,
+        price_feed: Option<String>,
     ) -> Promise {
         self.assert_coroner();
-        let (args, o, binding, reading) = self.prepare_market(&plot_id, observation, pool, anchor_tx, accounts);
+        let (args, o, binding, reading) = self.prepare_market(&plot_id, observation, pool, anchor_tx, accounts, price_feed);
         Promise::new(self.config.mpc_signer.clone())
             .function_call("verify_foreign_transaction", args.into_bytes(), ONE_YOCTO, GAS_VERIFY)
             .then(
@@ -503,20 +564,30 @@ impl Contract {
         match raw_get::<PoolBinding>(&key) {
             None => {
                 raw_set(&key, &binding);
-                events::emit("pool_bound", json!({ "plot_id": plot_id, "pool": binding.pool, "quote_mint": binding.quote_mint }));
+                events::emit(
+                    "pool_bound",
+                    json!({ "plot_id": plot_id, "pool": binding.pool, "venue": binding.venue, "quote_mint": binding.quote_mint }),
+                );
             }
-            // a concurrent reading bound a different pool first
-            Some(b) if b.pool != binding.pool => return None,
-            Some(_) => {}
+            Some(b) if b.pool == binding.pool => {}
+            // the coin graduated: its PumpSwap pool replaces its bonding curve
+            Some(b) if binding.migrated_from.as_deref() == Some(b.pool.as_str()) => {
+                raw_set(&key, &binding);
+                events::emit("pool_migrated", json!({ "plot_id": plot_id, "from": b.pool, "to": binding.pool, "venue": binding.venue }));
+            }
+            // a concurrent reading bound a different market first
+            Some(_) => return None,
         }
         raw_set(&reading_key(&plot_id), &reading);
         events::emit(
             "market_verified",
             json!({
                 "plot_id": plot_id,
+                "venue": binding.venue,
                 "liquidity_usd": reading.liquidity_usd,
                 "market_cap_usd": reading.market_cap_usd,
                 "price_usd_e18": reading.price_usd_e18,
+                "quote_usd_e18": reading.quote_usd_e18,
                 "proof_hash": reading.proof_hash,
             }),
         );
@@ -530,11 +601,15 @@ impl Contract {
     /// Allowlists for MPC-read markets. Owner only (frozen once the contract is locked).
     pub fn set_market_config(&mut self, config: MarketConfig) {
         self.assert_owner();
-        for p in &config.amm_programs {
-            solana::b58(p).unwrap_or_else(|e| fail(e));
+        for v in &config.venues {
+            solana::b58(&v.program).unwrap_or_else(|e| fail(e));
         }
         for s in &config.stable_mints {
             solana::b58(&s.mint).unwrap_or_else(|e| fail(e));
+        }
+        if let Some(feed) = &config.sol_usd {
+            sol_feed(feed);
+            require!((1..=MAX_PRICE_AGE_SECS).contains(&feed.max_age_secs), "max_age_secs must be between 1 and 3600");
         }
         raw_set(MARKET_CONFIG_KEY, &config);
     }
@@ -789,22 +864,9 @@ impl Contract {
         require!(env::predecessor_account_id() == self.config.owner_id, "only the owner can do this");
     }
 
-    /// Market allowlists: owner-set, or per-network defaults (Raydium CPMM;
-    /// USDC and USDT on mainnet, no stablecoin on testnet until one is set).
+    /// Market allowlists: owner-set, or the network's defaults.
     pub(crate) fn market_config(&self) -> MarketConfig {
-        raw_get(MARKET_CONFIG_KEY).unwrap_or_else(|| match self.config.network {
-            Network::Mainnet => MarketConfig {
-                amm_programs: vec!["CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C".into()],
-                stable_mints: vec![
-                    StableMint { mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v".into(), decimals: 6 },
-                    StableMint { mint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB".into(), decimals: 6 },
-                ],
-            },
-            Network::Testnet => MarketConfig {
-                amm_programs: vec!["DRaycpLY18LhpbydsBWbVJtxpNv9oXPgjRSfpF2bWpYb".into()],
-                stable_mints: vec![],
-            },
-        })
+        raw_get(MARKET_CONFIG_KEY).unwrap_or_else(|| default_market_config(self.config.network))
     }
 
     /// Check a coroner's account copies for `observe_market` and build
@@ -818,21 +880,36 @@ impl Contract {
         pool: String,
         anchor_tx: String,
         accounts: Vec<AccountSnapshot>,
+        price_feed: Option<String>,
     ) -> (String, Observation, PoolBinding, MarketReading) {
         let plot = self.plots.get(plot_id).cloned().unwrap_or_else(|| fail("plot not found"));
         require!(plot.chain.is_solana(), "MPC-read markets are Solana-only");
         require!(!matches!(plot.state, PlotState::Risen { .. }), "this plot has already risen");
-        if let Some(b) = self.pool_binding(plot_id) {
-            require!(b.pool == pool, "this plot is bound to a different pool");
+        let bound = self.pool_binding(plot_id);
+        if let Some(b) = &bound {
+            // only a bonding curve may give way, and only to its graduation pool (checked below)
+            require!(b.pool == pool || b.venue == Venue::PumpCurve, "this plot is bound to a different pool");
         }
         let cfg = self.market_config();
         let decode = |s: &str| solana::b58(s).unwrap_or_else(|e| fail(e));
-        let venues: Vec<([u8; 32], market::Venue)> = cfg.amm_programs.iter().map(|p| (decode(p), market::Venue::RaydiumCpmm)).collect();
+        let venues: Vec<([u8; 32], Venue)> = cfg.venues.iter().map(|v| (decode(&v.program), v.venue)).collect();
         let stables: Vec<([u8; 32], u8)> = cfg.stable_mints.iter().map(|s| (decode(&s.mint), s.decimals)).collect();
         let snaps: Vec<([u8; 32], Vec<u8>)> = accounts.iter().map(|a| (decode(&a.owner), a.data.0.clone())).collect();
-        let rules = market::Rules { venues: &venues, stables: &stables, sol_feed: None, now_secs: now_secs() };
-        let prepared = market::prepare(decode(&plot.token), plot.decimals, decode(&pool), None, &snaps, &rules)
-            .unwrap_or_else(|e| fail(e));
+        let rules = market::Rules { venues: &venues, stables: &stables, sol_feed: cfg.sol_usd.as_ref().map(sol_feed), now_secs: now_secs() };
+        let token = decode(&plot.token);
+        let market_key = decode(&pool);
+        let price_key = price_feed.as_deref().map(decode);
+        let prepared = market::prepare(token, plot.decimals, market_key, price_key, &snaps, &rules).unwrap_or_else(|e| fail(e));
+        let program = snaps[0].0;
+        let migrated_from = match &bound {
+            Some(b) if b.pool != pool => {
+                let graduated = prepared.venue == Venue::PumpSwap
+                    && market::migration_pool(&token, &prepared.quote_mint, &decode(&b.program), &program) == Some(market_key);
+                require!(graduated, "this plot is bound to a different pool");
+                Some(b.pool.clone())
+            }
+            _ => None,
+        };
         let sig = bs58::decode(&anchor_tx).into_vec().unwrap_or_else(|_| fail("invalid anchor tx"));
         let sig: [u8; 64] = sig.try_into().unwrap_or_else(|_| fail("anchor tx signature must be 64 bytes"));
         let req = ForeignRequest::SolanaAccounts {
@@ -840,7 +917,6 @@ impl Contract {
             accounts: prepared.keys.clone(),
             finality: SvmFinality::Finalized,
         };
-        let program = snaps[0].0;
         let values: Vec<ExtractedValue> = snaps
             .into_iter()
             .map(|(owner, data)| ExtractedValue::SvmAccount(foreign::SvmAccount { owner, data }))
@@ -850,11 +926,13 @@ impl Contract {
         let now = U64(now_secs());
         let binding = PoolBinding {
             pool,
+            venue: prepared.venue,
             program: solana::to_b58(&program),
-            token_vault: prepared.token_vault.map(|k| solana::to_b58(&k)).unwrap_or_default(),
-            quote_vault: prepared.quote_vault.map(|k| solana::to_b58(&k)).unwrap_or_default(),
+            token_vault: prepared.token_vault.map(|k| solana::to_b58(&k)),
+            quote_vault: prepared.quote_vault.map(|k| solana::to_b58(&k)),
             quote_mint: solana::to_b58(&prepared.quote_mint),
             bound_at: now,
+            migrated_from,
         };
         let reading = MarketReading {
             liquidity_usd: U64(r.liquidity_usd),
@@ -862,7 +940,10 @@ impl Contract {
             market_cap_usd: U64(r.market_cap_usd),
             token_reserve: U64(r.token_reserve),
             quote_reserve: U64(r.quote_reserve),
+            real_quote_reserve: U64(r.real_quote_reserve),
             supply: U64(r.supply),
+            quote_usd_e18: U128(r.quote_usd_e18),
+            price_feed: prepared.price_feed.map(|k| solana::to_b58(&k)),
             anchor_tx,
             proof_hash: hex::encode(expected),
             at: now,
