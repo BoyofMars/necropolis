@@ -1,0 +1,19 @@
+{
+ "note": "The bonding curve from pump.fun's public docs, now complete and emptied by migration: [curve, mint].",
+ "rpc": "https://api.mainnet-beta.solana.com getMultipleAccounts",
+ "commitment": "finalized",
+ "slot": 478305844,
+ "fetched": "2026-12-06",
+ "accounts": [
+  {
+   "key": "EsmVk4MTsoT71JFaRM5DWFZboKpMQjfY6EYzAgUuksXw",
+   "owner": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+   "data": "17b7f83760d8ac6000000000000000000000000000000000000000000000000000000000000000000080c6a47e8d03000137a2a7ed13812e813deb1e68a23c880a7254d877aa1456ec15cfe54aa73d141d000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "key": "6afzL2YvXCK6t8PTnHNpt53PNd4jpbeFwbycfAMVpump",
+   "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+   "data": "0000000006c5c1ce638d2567d26468b05eb951d1a28dcc6e123482b5c675149770e62bf24bdb4e7b0d8c03000601000000000000000000000000000000000000000000000000000000000000000000000000"
+  }
+ ]
+}
