@@ -320,8 +320,9 @@ fn market_plot() -> (Contract, String) {
     c.inter(pending(NGMI, SOL_OWNER_A, 1, 1_000_000, 50_000_000, true));
     ctx("owner.testnet", 2_010);
     c.set_market_config(MarketConfig {
-        amm_programs: vec![DEVNET_CPMM.into()],
+        venues: vec![VenueProgram { venue: Venue::RaydiumCpmm, program: DEVNET_CPMM.into() }],
         stable_mints: vec![StableMint { mint: TUSDC.into(), decimals: 6 }],
+        sol_usd: None,
     });
     (c, plot_id(Chain::SolDevnet, NGMI))
 }
@@ -340,7 +341,7 @@ fn live_accounts() -> (String, Vec<AccountSnapshot>) {
 fn bind(c: &mut Contract, pid: &str) {
     ctx("coroner.testnet", 2_020);
     let (anchor, accounts) = live_accounts();
-    let (_, o, binding, reading) = c.prepare_market(pid, alive(2_020), NGMI_POOL.into(), anchor, accounts);
+    let (_, o, binding, reading) = c.prepare_market(pid, alive(2_020), NGMI_POOL.into(), anchor, accounts, None);
     ctx("necropolis.testnet", 2_030);
     let ok = Ok(json!({ "payload_hash": reading.proof_hash }));
     c.on_market_verified(pid.to_string(), o, binding, reading, ok).unwrap();
@@ -352,7 +353,7 @@ fn mpc_read_market_replaces_reported_numbers_and_binds_the_pool() {
     ctx("coroner.testnet", 2_020);
     let (anchor, accounts) = live_accounts();
     // The coroner claims a thriving market (alive(): $120k liquidity, $2M mcap). The pool says otherwise.
-    let (args, o, binding, reading) = c.prepare_market(&pid, alive(2_020), NGMI_POOL.into(), anchor, accounts);
+    let (args, o, binding, reading) = c.prepare_market(&pid, alive(2_020), NGMI_POOL.into(), anchor, accounts, None);
     // Same request the MPC network answered live on 2026-11-10.
     assert_eq!(reading.proof_hash, "92235a8baa0949c0cc475add6560370f59b2dcc672ddf74505386416023f68cd");
     assert!(args.contains(&reading.proof_hash));
@@ -397,7 +398,7 @@ fn bound_plots_refuse_other_pools() {
     bind(&mut c, &pid);
     ctx("coroner.testnet", 2_100);
     let (anchor, accounts) = live_accounts();
-    c.prepare_market(&pid, alive(2_100), SOL_OWNER_B.into(), anchor, accounts);
+    c.prepare_market(&pid, alive(2_100), SOL_OWNER_B.into(), anchor, accounts, None);
 }
 
 #[test]
@@ -409,7 +410,201 @@ fn markets_need_an_allowlisted_stablecoin() {
     // testnet default config has no stablecoin
     ctx("coroner.testnet", 2_020);
     let (anchor, accounts) = live_accounts();
-    c.prepare_market(&plot_id(Chain::SolDevnet, NGMI), alive(2_020), NGMI_POOL.into(), anchor, accounts);
+    c.prepare_market(&plot_id(Chain::SolDevnet, NGMI), alive(2_020), NGMI_POOL.into(), anchor, accounts, None);
+}
+
+// ------------------------- v2 venues, read from Solana mainnet snapshots
+
+const PUMP: &str = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P";
+const WSOL: &str = "So11111111111111111111111111111111111111112";
+/// publish time of the Pyth SOL/USD snapshot
+const PYTH_AT: u64 = 1_796_586_553;
+
+fn b58(k: &[u8; 32]) -> String {
+    solana::to_b58(k)
+}
+
+fn snapshots(accounts: &[market::tests::LiveAccount]) -> Vec<AccountSnapshot> {
+    accounts
+        .iter()
+        .map(|a| AccountSnapshot { owner: b58(&a.owner), data: near_sdk::json_types::Base64VecU8(a.data.clone()) })
+        .collect()
+}
+
+/// The market's snapshots with the Pyth SOL/USD account appended, and that account's key.
+fn with_pyth(market_accounts: &[market::tests::LiveAccount]) -> (Vec<AccountSnapshot>, String) {
+    let pyth = market::tests::fixture("pyth_sol_usd");
+    let mut accounts = snapshots(market_accounts);
+    accounts.extend(snapshots(&pyth));
+    (accounts, b58(&pyth[0].key))
+}
+
+fn anchor() -> String {
+    bs58::encode(market::tests::live_market().anchor).into_string()
+}
+
+/// A plot for `mint` on a contract that uses mainnet's default markets, opened just before the Pyth snapshot.
+fn mainnet_market_plot(mint: &str) -> (Contract, String) {
+    let mut c = contract();
+    ctx("necropolis.testnet", PYTH_AT - 100);
+    c.inter(pending(mint, SOL_OWNER_A, 1, 1_000_000, 50_000_000, true));
+    ctx("owner.testnet", PYTH_AT - 90);
+    c.set_market_config(default_market_config(Network::Mainnet));
+    (c, plot_id(Chain::SolDevnet, mint))
+}
+
+/// The MPC network's answer when it read exactly what the contract expected.
+fn verified(c: &mut Contract, pid: &str, o: Observation, binding: PoolBinding, reading: MarketReading) -> Option<PlotState> {
+    let ok = Ok(json!({ "payload_hash": reading.proof_hash }));
+    c.on_market_verified(pid.to_string(), o, binding, reading, ok)
+}
+
+/// Bind a plot to its coin's pump.fun bonding curve, as an earlier reading would have.
+fn bind_to_curve(pid: &str, mint: &[u8; 32]) -> String {
+    let (curve, _) = solana::find_program_address(&[b"bonding-curve".as_slice(), mint.as_slice()], &solana::b58(PUMP).unwrap()).unwrap();
+    let binding = PoolBinding {
+        pool: b58(&curve),
+        venue: Venue::PumpCurve,
+        program: PUMP.into(),
+        token_vault: None,
+        quote_vault: None,
+        quote_mint: WSOL.into(),
+        bound_at: U64(PYTH_AT - 50),
+        migrated_from: None,
+    };
+    raw_set(&binding_key(pid), &binding);
+    b58(&curve)
+}
+
+#[test]
+fn a_sol_quoted_pumpswap_pool_is_priced_with_pyth_and_binds() {
+    let pool = market::tests::fixture("pumpswap_sol");
+    let (mut c, pid) = mainnet_market_plot(&b58(&pool[3].key));
+    ctx("coroner.testnet", PYTH_AT + 30);
+    let (accounts, pyth) = with_pyth(&pool);
+    let (args, o, binding, reading) = c.prepare_market(&pid, alive(PYTH_AT + 30), b58(&pool[0].key), anchor(), accounts, Some(pyth.clone()));
+    // the MPC network is asked for the pool's four accounts, then the Pyth account, in that order
+    let mut at = 0;
+    for key in pool.iter().map(|a| a.key).chain([solana::b58(&pyth).unwrap()]) {
+        let k = hex::encode(key);
+        at += args[at..].find(&k).expect("every key is in the request, in order") + k.len();
+    }
+    assert_eq!(binding.venue, Venue::PumpSwap);
+    assert_eq!(binding.quote_mint, WSOL);
+    assert_eq!(binding.token_vault, Some(b58(&pool[1].key)));
+    assert_eq!(reading.price_feed, Some(pyth));
+    assert_eq!(reading.quote_usd_e18.0, 61_678_336_860_000_000_000); // SOL at Pyth's low edge, $61.68
+    assert_eq!((o.liquidity_usd.0, o.market_cap_usd.0), (18_325, 91_169));
+    assert_eq!(o.volume_24h_usd.0, 400_000, "volume still comes from the coroner");
+
+    ctx("necropolis.testnet", PYTH_AT + 40);
+    let state = verified(&mut c, &pid, o, binding, reading).unwrap();
+    assert!(matches!(state, PlotState::Resting { .. }), "$18k of real liquidity is below the rite's floor");
+    assert_eq!(c.get_pool_binding(pid.clone()).unwrap().venue, Venue::PumpSwap);
+    assert_eq!(c.get_market_reading(pid).unwrap().real_quote_reserve.0, 148_552_971_941);
+}
+
+#[test]
+fn a_live_bonding_curve_binds_through_the_mpc_round_trip() {
+    let curve = market::tests::fixture("pump_curve_live");
+    let (mut c, pid) = mainnet_market_plot(&b58(&curve[1].key));
+    ctx("coroner.testnet", PYTH_AT + 30);
+    let (accounts, pyth) = with_pyth(&curve);
+    let (_, o, binding, reading) = c.prepare_market(&pid, alive(PYTH_AT + 30), b58(&curve[0].key), anchor(), accounts, Some(pyth));
+    assert_eq!(binding.venue, Venue::PumpCurve);
+    assert_eq!((binding.token_vault.clone(), binding.quote_vault.clone()), (None, None));
+    assert_eq!((o.liquidity_usd.0, o.market_cap_usd.0), (2_279, 8_425));
+    ctx("necropolis.testnet", PYTH_AT + 40);
+    verified(&mut c, &pid, o, binding, reading).unwrap();
+    assert_eq!(c.get_pool_binding(pid).unwrap().venue, Venue::PumpCurve);
+}
+
+#[test]
+#[should_panic(expected = "SOL/USD feed")]
+fn a_sol_quoted_market_needs_the_pyth_account() {
+    let pool = market::tests::fixture("pumpswap_sol");
+    let (c, pid) = mainnet_market_plot(&b58(&pool[3].key));
+    ctx("coroner.testnet", PYTH_AT + 30);
+    c.prepare_market(&pid, alive(PYTH_AT + 30), b58(&pool[0].key), anchor(), snapshots(&pool), None);
+}
+
+#[test]
+#[should_panic(expected = "stale")]
+fn a_stale_sol_price_is_refused() {
+    let pool = market::tests::fixture("pumpswap_sol");
+    let (c, pid) = mainnet_market_plot(&b58(&pool[3].key));
+    ctx("coroner.testnet", PYTH_AT + 601); // the default allows 600 s
+    let (accounts, pyth) = with_pyth(&pool);
+    c.prepare_market(&pid, alive(PYTH_AT + 601), b58(&pool[0].key), anchor(), accounts, Some(pyth));
+}
+
+#[test]
+fn a_graduated_coin_moves_from_its_curve_to_its_pumpswap_pool() {
+    let pool = market::tests::fixture("pumpswap_sol");
+    let (mut c, pid) = mainnet_market_plot(&b58(&pool[3].key));
+    let curve = bind_to_curve(&pid, &pool[3].key);
+
+    ctx("coroner.testnet", PYTH_AT + 30);
+    let (accounts, pyth) = with_pyth(&pool);
+    let (_, o, binding, reading) =
+        c.prepare_market(&pid, alive(PYTH_AT + 30), b58(&pool[0].key), anchor(), accounts.clone(), Some(pyth.clone()));
+    assert_eq!(binding.migrated_from, Some(curve.clone()));
+    ctx("necropolis.testnet", PYTH_AT + 40);
+    verified(&mut c, &pid, o, binding, reading).unwrap();
+    let b = c.get_pool_binding(pid.clone()).unwrap();
+    assert_eq!((b.pool, b.venue), (b58(&pool[0].key), Venue::PumpSwap));
+    assert!(get_logs().iter().any(|l| l.contains("pool_migrated")));
+
+    // there is no way back to the curve
+    ctx("coroner.testnet", PYTH_AT + 50);
+    let back = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        c.prepare_market(&pid, alive(PYTH_AT + 50), curve.clone(), anchor(), accounts.clone(), Some(pyth.clone()))
+    }));
+    assert!(back.is_err());
+}
+
+#[test]
+#[should_panic(expected = "bound to a different pool")]
+fn only_its_own_graduation_pool_replaces_a_bonding_curve() {
+    let pool = market::tests::fixture("pumpswap_sol");
+    let (c, pid) = mainnet_market_plot(&b58(&pool[3].key));
+    bind_to_curve(&pid, &pool[3].key);
+    ctx("coroner.testnet", PYTH_AT + 30);
+    let (accounts, pyth) = with_pyth(&pool);
+    // the same pool data, presented under a key that isn't pump.fun's migration address for this coin
+    c.prepare_market(&pid, alive(PYTH_AT + 30), SOL_OWNER_B.into(), anchor(), accounts, Some(pyth));
+}
+
+#[test]
+fn both_networks_default_to_every_venue_and_the_pyth_feed() {
+    for network in [Network::Testnet, Network::Mainnet] {
+        let cfg = default_market_config(network);
+        let venues: Vec<Venue> = cfg.venues.iter().map(|v| v.venue).collect();
+        assert_eq!(venues, vec![Venue::RaydiumCpmm, Venue::RaydiumAmmV4, Venue::PumpSwap, Venue::PumpCurve]);
+        let feed = sol_feed(cfg.sol_usd.as_ref().unwrap());
+        assert_eq!(hex::encode(feed.feed_id), "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d");
+        assert_eq!(feed.max_age_secs, 600);
+    }
+    let c = contract();
+    assert_eq!(c.get_market_config(), default_market_config(Network::Testnet));
+}
+
+#[test]
+#[should_panic(expected = "feed_id must be 32 bytes")]
+fn a_malformed_sol_feed_is_refused() {
+    let mut c = contract();
+    let mut cfg = default_market_config(Network::Testnet);
+    cfg.sol_usd.as_mut().unwrap().feed_id = "ef0d".into();
+    c.set_market_config(cfg);
+}
+
+#[test]
+#[should_panic(expected = "max_age_secs")]
+fn the_sol_price_age_is_capped_at_an_hour() {
+    let mut c = contract();
+    let mut cfg = default_market_config(Network::Testnet);
+    cfg.sol_usd.as_mut().unwrap().max_age_secs = 3_601;
+    c.set_market_config(cfg);
 }
 
 // ----------------------------------------------------------------- candles
