@@ -913,3 +913,232 @@ fn nobody_spends_bones_they_do_not_have() {
     ctx_yocto("alice.testnet", 3_000);
     c.ft_transfer(acc("bob.testnet"), U128(1), None);
 }
+
+// ------------------------------------------------------------- coroner quorum
+
+const CORONERS: [&str; 3] = ["coroner.testnet", "coroner-b.testnet", "coroner-c.testnet"];
+
+/// A plot watched by three coroners, `min_coroners` of whom must agree.
+fn quorum_plot(min_coroners: u8) -> (Contract, String) {
+    let mut c = contract();
+    ctx("necropolis.testnet", 2_000);
+    c.inter(pending(MINT_DEAD, SOL_OWNER_A, 1, 1_000, 10, true));
+    ctx("owner.testnet", 2_010);
+    c.add_coroner(acc(CORONERS[1]));
+    c.add_coroner(acc(CORONERS[2]));
+    c.set_quorum(Quorum { min_coroners, max_report_age_secs: 600 });
+    (c, plot_id(Chain::SolDevnet, MINT_DEAD))
+}
+
+/// What an honest coroner sees for a coin that is still dead.
+fn dead(t: u64) -> Observation {
+    Observation {
+        liquidity_usd: U64(8_000),
+        volume_24h_usd: U64(9_000),
+        market_cap_usd: U64(60_000),
+        traders_24h: 30,
+        flagged_share_bps: 2_000,
+        ..alive(t)
+    }
+}
+
+fn observe_as(c: &mut Contract, coroner: &str, pid: &str, o: Observation) -> PlotState {
+    ctx(coroner, o.t.0);
+    c.observe(pid.to_string(), o)
+}
+
+const UNTOUCHED: PlotState = PlotState::Resting { false_dawns: 0, last_observed_at: None };
+
+#[test]
+fn one_coroner_cannot_move_a_plot_that_needs_two() {
+    let (mut c, pid) = quorum_plot(2);
+    assert_eq!(c.get_quorum(), Quorum { min_coroners: 2, max_report_age_secs: 600 });
+    let s = observe_as(&mut c, CORONERS[0], &pid, alive(10_000));
+    assert_eq!(s, UNTOUCHED);
+    assert_eq!(c.get_plot(pid.clone()).unwrap().observations, 0);
+    assert!(get_logs().iter().any(|l| l.contains("awaiting_quorum")));
+    assert_eq!(c.get_vitals_reports(pid.clone()).len(), 1);
+
+    let s = observe_as(&mut c, CORONERS[1], &pid, alive(10_030));
+    assert_eq!(s, PlotState::Stirring { since: U64(10_030), last_at: U64(10_030), count: 1, false_dawns: 0 });
+    assert!(get_logs().iter().any(|l| l.contains("vitals_agreed") && l.contains(CORONERS[0]) && l.contains(CORONERS[1])));
+    assert!(c.get_vitals_reports(pid).is_empty(), "both reports are spent");
+}
+
+#[test]
+fn the_quorum_reads_each_field_on_the_harder_side() {
+    let (mut c, pid) = quorum_plot(3);
+    // a liar reports a thriving market; two honest coroners see a dead one
+    observe_as(&mut c, CORONERS[2], &pid, alive(10_000));
+    observe_as(&mut c, CORONERS[0], &pid, dead(10_010));
+    let mut honest = dead(10_020);
+    honest.volume_24h_usd = U64(9_500);
+    honest.traders_24h = 32;
+    let s = observe_as(&mut c, CORONERS[1], &pid, honest);
+    assert_eq!(s, PlotState::Resting { false_dawns: 0, last_observed_at: Some(U64(10_020)) });
+    let o = c.get_plot(pid.clone()).unwrap().last_observation.unwrap();
+    assert_eq!(o.t, U64(10_020));
+    assert_eq!((o.liquidity_usd.0, o.volume_24h_usd.0, o.traders_24h), (8_000, 9_500, 32));
+    assert_eq!((o.market_cap_usd.0, o.flagged_share_bps), (60_000, 2_000));
+
+    // and when the coin does live, a liar cannot hold it down
+    observe_as(&mut c, CORONERS[0], &pid, alive(10_200));
+    observe_as(&mut c, CORONERS[2], &pid, dead(10_210));
+    let s = observe_as(&mut c, CORONERS[1], &pid, alive(10_220));
+    assert!(matches!(s, PlotState::Stirring { count: 1, .. }));
+    let o = c.get_plot(pid).unwrap().last_observation.unwrap();
+    assert_eq!((o.liquidity_usd.0, o.volume_24h_usd.0, o.flagged_share_bps), (120_000, 400_000, 500));
+}
+
+#[test]
+fn reports_of_another_moment_do_not_count() {
+    let (mut c, pid) = quorum_plot(2);
+    observe_as(&mut c, CORONERS[0], &pid, alive(10_000));
+    // 601 s later the first report no longer describes the same market
+    let s = observe_as(&mut c, CORONERS[1], &pid, alive(10_601));
+    assert_eq!(s, UNTOUCHED);
+    assert_eq!(c.get_vitals_reports(pid.clone()).len(), 2);
+    // a fresh report from the first coroner replaces its stale one
+    let s = observe_as(&mut c, CORONERS[0], &pid, alive(10_650));
+    assert_eq!(s, PlotState::Stirring { since: U64(10_650), last_at: U64(10_650), count: 1, false_dawns: 0 });
+    assert!(c.get_vitals_reports(pid).is_empty());
+}
+
+#[test]
+fn each_report_counts_once() {
+    let (mut c, pid) = quorum_plot(2);
+    observe_as(&mut c, CORONERS[0], &pid, alive(10_000));
+    observe_as(&mut c, CORONERS[1], &pid, alive(10_010));
+    // within the age window of the second coroner's report, but that report is spent
+    let s = observe_as(&mut c, CORONERS[0], &pid, alive(10_150));
+    assert_eq!(s, PlotState::Stirring { since: U64(10_010), last_at: U64(10_010), count: 1, false_dawns: 0 });
+    assert_eq!(c.get_plot(pid).unwrap().observations, 1);
+}
+
+#[test]
+fn a_removed_coroners_report_does_not_count() {
+    let (mut c, pid) = quorum_plot(2);
+    observe_as(&mut c, CORONERS[2], &pid, alive(10_000));
+    ctx("owner.testnet", 10_005);
+    c.remove_coroner(acc(CORONERS[2]));
+    let s = observe_as(&mut c, CORONERS[0], &pid, alive(10_010));
+    assert_eq!(s, UNTOUCHED);
+    let waiting = c.get_vitals_reports(pid);
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].coroner, acc(CORONERS[0]));
+}
+
+#[test]
+fn report_vitals_waits_for_another_coroner_to_run_the_rite() {
+    let (mut c, pid) = quorum_plot(2);
+    ctx(CORONERS[1], 10_000);
+    c.report_vitals(pid.clone(), alive(10_000));
+    assert_eq!(c.get_plot(pid.clone()).unwrap().observations, 0);
+    let s = observe_as(&mut c, CORONERS[0], &pid, alive(10_020));
+    assert!(matches!(s, PlotState::Stirring { .. }));
+}
+
+#[test]
+fn an_mpc_read_market_waits_for_the_quorum_before_calling_the_mpc_network() {
+    let (mut c, pid) = market_plot();
+    ctx("owner.testnet", 2_011);
+    c.add_coroner(acc(CORONERS[1]));
+    c.set_quorum(Quorum { min_coroners: 2, max_report_age_secs: 600 });
+    let (anchor, accounts) = live_accounts();
+
+    ctx(CORONERS[0], 2_020);
+    let r = c.observe_market(pid.clone(), alive(2_020), NGMI_POOL.into(), anchor.clone(), accounts.clone(), None);
+    assert!(matches!(r, PromiseOrValue::Value(None)), "one coroner sends nothing to the MPC network");
+    assert!(c.get_pool_binding(pid.clone()).is_none());
+
+    // the second coroner reports only its activity counts
+    let mut second = alive(2_025);
+    second.volume_24h_usd = U64(300_000);
+    second.traders_24h = 300;
+    ctx(CORONERS[1], 2_025);
+    c.report_vitals(pid.clone(), second);
+
+    // the first coroner's next report completes the quorum; the MPC network supplies the market
+    ctx(CORONERS[0], 2_030);
+    let agreed = c.agree(&pid, alive(2_030)).expect("two coroners agree");
+    assert_eq!((agreed.volume_24h_usd.0, agreed.traders_24h), (300_000, 300));
+    let (_, o, binding, reading) = c.prepare_market(&pid, agreed, NGMI_POOL.into(), anchor.clone(), accounts.clone(), None);
+    assert_eq!((o.volume_24h_usd.0, o.traders_24h), (300_000, 300));
+    assert_eq!((o.liquidity_usd.0, o.market_cap_usd.0), (600, 349), "liquidity and market cap come from the pool");
+    ctx("necropolis.testnet", 2_040);
+    let ok = Ok(json!({ "payload_hash": reading.proof_hash }));
+    c.on_market_verified(pid.clone(), o, binding, reading, ok).unwrap();
+    assert_eq!(c.get_plot(pid.clone()).unwrap().last_observation.unwrap().volume_24h_usd.0, 300_000);
+
+    // with the quorum met, observe_market goes to the MPC network
+    ctx(CORONERS[1], 2_200);
+    c.report_vitals(pid.clone(), alive(2_200));
+    ctx(CORONERS[0], 2_210);
+    let r = c.observe_market(pid.clone(), alive(2_210), NGMI_POOL.into(), anchor, accounts, None);
+    assert!(matches!(r, PromiseOrValue::Promise(_)));
+    assert!(c.get_vitals_reports(pid).is_empty());
+}
+
+#[test]
+fn the_default_quorum_is_one_coroner() {
+    let c = contract();
+    assert_eq!(c.get_quorum(), Quorum { min_coroners: 1, max_report_age_secs: 600 });
+}
+
+#[test]
+#[should_panic(expected = "the quorum cannot exceed the number of coroners")]
+fn the_quorum_cannot_outnumber_the_coroners() {
+    let mut c = contract();
+    ctx("owner.testnet", 2_000);
+    c.set_quorum(Quorum { min_coroners: 2, max_report_age_secs: 600 });
+}
+
+#[test]
+#[should_panic(expected = "max_report_age_secs must be between 1 and 3600")]
+fn the_report_age_is_capped_at_an_hour() {
+    let mut c = contract();
+    ctx("owner.testnet", 2_000);
+    c.set_quorum(Quorum { min_coroners: 1, max_report_age_secs: 3_601 });
+}
+
+#[test]
+#[should_panic(expected = "only the owner can do this")]
+fn only_the_owner_sets_the_quorum() {
+    let mut c = contract();
+    ctx("coroner.testnet", 2_000);
+    c.set_quorum(Quorum { min_coroners: 1, max_report_age_secs: 600 });
+}
+
+#[test]
+#[should_panic(expected = "the quorum needs more coroners than would remain")]
+fn coroners_cannot_fall_below_the_quorum() {
+    let (mut c, _) = quorum_plot(3);
+    ctx("owner.testnet", 3_000);
+    c.remove_coroner(acc(CORONERS[2]));
+}
+
+#[test]
+#[should_panic(expected = "reports must move forward in time")]
+fn a_coroner_cannot_rewind_its_report() {
+    let (mut c, pid) = quorum_plot(2);
+    ctx(CORONERS[0], 10_000);
+    c.report_vitals(pid.clone(), alive(10_000));
+    ctx(CORONERS[0], 10_010);
+    c.report_vitals(pid, alive(9_990));
+}
+
+#[test]
+#[should_panic(expected = "observation is in the future")]
+fn reports_from_the_future_are_refused() {
+    let (mut c, pid) = quorum_plot(2);
+    ctx(CORONERS[0], 10_000);
+    c.report_vitals(pid, alive(10_061));
+}
+
+#[test]
+#[should_panic(expected = "only a coroner can do this")]
+fn only_coroners_report_vitals() {
+    let (mut c, pid) = quorum_plot(2);
+    ctx("random.testnet", 10_000);
+    c.report_vitals(pid, alive(10_000));
+}
