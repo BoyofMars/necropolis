@@ -212,6 +212,18 @@ pub fn parse_pump_curve(d: &[u8]) -> Result<PumpCurve, &'static str> {
     })
 }
 
+/// The PumpSwap pool pump.fun's `migrate` creates when a coin graduates:
+/// `["pool", 0u16, pool_authority, mint, quote]` under PumpSwap, where
+/// `pool_authority = ["pool-authority", mint]` under pump.fun. Only pump.fun
+/// can sign as that authority, so a pool at this address exists only if the
+/// coin's bonding curve completed and migrated.
+pub fn migration_pool(token_mint: &Pubkey, quote_mint: &Pubkey, curve_program: &Pubkey, pump_swap_program: &Pubkey) -> Option<Pubkey> {
+    let (authority, _) = solana::find_program_address(&[b"pool-authority".as_slice(), token_mint.as_slice()], curve_program)?;
+    let index = 0u16.to_le_bytes();
+    let seeds = [b"pool".as_slice(), index.as_slice(), authority.as_slice(), token_mint.as_slice(), quote_mint.as_slice()];
+    solana::find_program_address(&seeds, pump_swap_program).map(|(pool, _)| pool)
+}
+
 // ------------------------------------------------------------- SOL / USD
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -464,6 +476,8 @@ pub struct Prepared {
     pub quote_mint: Pubkey,
     pub token_vault: Option<Pubkey>,
     pub quote_vault: Option<Pubkey>,
+    /// the Pyth account SOL was priced from, for a SOL-quoted market
+    pub price_feed: Option<Pubkey>,
     pub reading: Reading,
 }
 
@@ -562,7 +576,15 @@ fn prepare_pool(
     let reading = compute_reading(reserves, token_decimals, quote_decimals, quote_usd, mint.supply)?;
     let mut keys = vec![pool_key, pair.vaults[t], pair.vaults[q], token_mint];
     keys.extend(price_account);
-    Ok(Prepared { venue, keys, quote_mint, token_vault: Some(pair.vaults[t]), quote_vault: Some(pair.vaults[q]), reading })
+    Ok(Prepared {
+        venue,
+        keys,
+        quote_mint,
+        token_vault: Some(pair.vaults[t]),
+        quote_vault: Some(pair.vaults[q]),
+        price_feed: price_account,
+        reading,
+    })
 }
 
 fn prepare_curve(
@@ -605,7 +627,7 @@ fn prepare_curve(
     let reading = compute_reading(reserves, token_decimals, quote_decimals, quote_usd, mint.supply)?;
     let mut keys = vec![curve_key, token_mint];
     keys.extend(price_account);
-    Ok(Prepared { venue: Venue::PumpCurve, keys, quote_mint, token_vault: None, quote_vault: None, reading })
+    Ok(Prepared { venue: Venue::PumpCurve, keys, quote_mint, token_vault: None, quote_vault: None, price_feed: price_account, reading })
 }
 
 #[cfg(test)]
@@ -686,10 +708,18 @@ pub(crate) mod tests {
             })
             .collect()
     }
-    macro_rules! fixture {
-        ($name:literal) => {
-            mainnet(include_str!(concat!("../fixtures/mainnet/", $name)))
-        };
+    /// `contract/fixtures/mainnet/<name>.json`
+    pub(crate) fn fixture(name: &str) -> Vec<LiveAccount> {
+        mainnet(match name {
+            "pyth_sol_usd" => include_str!("../fixtures/mainnet/pyth_sol_usd.json"),
+            "pump_curve_live" => include_str!("../fixtures/mainnet/pump_curve_live.json"),
+            "pump_curve_graduated" => include_str!("../fixtures/mainnet/pump_curve_graduated.json"),
+            "pumpswap_sol" => include_str!("../fixtures/mainnet/pumpswap_sol.json"),
+            "pumpswap_custom_quote" => include_str!("../fixtures/mainnet/pumpswap_custom_quote.json"),
+            "raydium_v4_sol_usdc" => include_str!("../fixtures/mainnet/raydium_v4_sol_usdc.json"),
+            "raydium_v4_meme_sol" => include_str!("../fixtures/mainnet/raydium_v4_meme_sol.json"),
+            _ => panic!("no mainnet fixture named {name}"),
+        })
     }
 
     const TUSDC: &str = "27e6ba2c51def00fc415ad3fe473816e3944d9e2d5bcb2a2fcc2a8d2280ca339";
@@ -716,7 +746,7 @@ pub(crate) mod tests {
     }
     /// the market's accounts followed by the Pyth SOL/USD feed
     fn with_pyth(market: &[LiveAccount]) -> (Vec<([u8; 32], Vec<u8>)>, Pubkey) {
-        let pyth = fixture!("pyth_sol_usd.json");
+        let pyth = fixture("pyth_sol_usd");
         let mut snap = snapshot(market);
         snap.extend(snapshot(&pyth));
         (snap, pyth[0].key)
@@ -832,7 +862,7 @@ pub(crate) mod tests {
 
     #[test]
     fn pyth_sol_usd_takes_the_low_edge_of_a_fresh_full_update() {
-        let pyth = fixture!("pyth_sol_usd.json");
+        let pyth = fixture("pyth_sol_usd");
         let (owner, data) = (pyth[0].owner, &pyth[0].data);
         let p = parse_pyth_price_update(data).unwrap();
         assert!(p.fully_verified);
@@ -858,7 +888,7 @@ pub(crate) mod tests {
 
     #[test]
     fn live_bonding_curve_prices_on_virtual_reserves_and_counts_real_sol() {
-        let curve = fixture!("pump_curve_live.json");
+        let curve = fixture("pump_curve_live");
         let venues = mainnet_venues();
         let (snap, pyth) = with_pyth(&curve);
         let p = prepare(curve[1].key, 6, curve[0].key, Some(pyth), &snap, &rules(&venues, &[])).unwrap();
@@ -879,8 +909,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_bonding_curve_must_be_the_tokens_own() {
-        let curve = fixture!("pump_curve_live.json");
-        let graduated = fixture!("pump_curve_graduated.json");
+        let curve = fixture("pump_curve_live");
+        let graduated = fixture("pump_curve_graduated");
         let venues = mainnet_venues();
         let (snap, pyth) = with_pyth(&curve);
         // the live curve, claimed for another token
@@ -899,7 +929,7 @@ pub(crate) mod tests {
     #[test]
     fn a_graduated_bonding_curve_is_refused() {
         // the example curve in pump.fun's docs: complete, emptied by migration, written before quote_mint existed
-        let curve = fixture!("pump_curve_graduated.json");
+        let curve = fixture("pump_curve_graduated");
         assert_eq!(curve[0].data.len(), 150);
         let c = parse_pump_curve(&curve[0].data).unwrap();
         assert!(c.complete);
@@ -916,7 +946,7 @@ pub(crate) mod tests {
 
     #[test]
     fn pumpswap_prices_on_effective_reserves_and_counts_only_real_sol() {
-        let pool = fixture!("pumpswap_sol.json");
+        let pool = fixture("pumpswap_sol");
         let venues = mainnet_venues();
         let (snap, pyth) = with_pyth(&pool);
         let p = prepare(pool[3].key, 6, pool[0].key, Some(pyth), &snap, &rules(&venues, &[])).unwrap();
@@ -939,8 +969,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn graduation_pools_sit_at_pump_funs_migration_address() {
+        // both PumpSwap fixtures were created by pump.fun's migrate, one quoted in WSOL, one in another token
+        for name in ["pumpswap_sol", "pumpswap_custom_quote"] {
+            let pool = fixture(name);
+            let quote = key_at(&pool[0].data, 75);
+            assert_eq!(migration_pool(&pool[3].key, &quote, &b(PUMP), &b(PUMP_SWAP)), Some(pool[0].key), "{name}");
+            // a different quote, or the PumpSwap program swapped for another, lands elsewhere
+            assert_ne!(migration_pool(&pool[3].key, &b(USDC), &b(PUMP), &b(PUMP_SWAP)), Some(pool[0].key));
+            assert_ne!(migration_pool(&pool[3].key, &quote, &b(PUMP), &b(AMM_V4)), Some(pool[0].key));
+        }
+    }
+
+    #[test]
     fn pumpswap_reads_old_pools_and_refuses_other_quotes() {
-        let pool = fixture!("pumpswap_sol.json");
+        let pool = fixture("pumpswap_sol");
         let venues = mainnet_venues();
         // a pool written before virtual reserves and fee counters existed
         let mut old = pool.iter().map(|a| LiveAccount { key: a.key, owner: a.owner, data: a.data.clone() }).collect::<Vec<_>>();
@@ -954,7 +997,7 @@ pub(crate) mod tests {
         snap[0].1[245..261].copy_from_slice(&(-331_124_401i128).to_le_bytes());
         assert_eq!(prepare(pool[3].key, 6, pool[0].key, Some(pyth), &snap, &rules(&venues, &[])).unwrap_err(), "pool reports a negative boost");
         // quoted in a token that is neither SOL nor an allowlisted stablecoin
-        let custom = fixture!("pumpswap_custom_quote.json");
+        let custom = fixture("pumpswap_custom_quote");
         assert_eq!(
             prepare(custom[3].key, 6, custom[0].key, None, &snapshot(&custom), &rules(&venues, &[(b(USDC), 6)])).unwrap_err(),
             "the pool's other side is not an allowlisted stablecoin or SOL"
@@ -966,7 +1009,7 @@ pub(crate) mod tests {
     #[test]
     fn raydium_v4_sol_usdc_agrees_with_pyth() {
         // read with WSOL as the token, the deepest SOL-USDC pool prices SOL in USDC
-        let pool = fixture!("raydium_v4_sol_usdc.json");
+        let pool = fixture("raydium_v4_sol_usdc");
         let venues = mainnet_venues();
         let stables = [(b(USDC), 6)];
         let p = prepare(wsol_mint(), 9, pool[0].key, None, &snapshot(&pool), &rules(&venues, &stables)).unwrap();
@@ -986,7 +1029,7 @@ pub(crate) mod tests {
     #[test]
     fn raydium_v4_with_the_token_on_the_quote_side() {
         // WSOL is the pool's coin (base) and the pump.fun coin its pc (quote)
-        let pool = fixture!("raydium_v4_meme_sol.json");
+        let pool = fixture("raydium_v4_meme_sol");
         let venues = mainnet_venues();
         let (snap, pyth) = with_pyth(&pool);
         let p = prepare(pool[3].key, 6, pool[0].key, Some(pyth), &snap, &rules(&venues, &[])).unwrap();
@@ -1005,7 +1048,7 @@ pub(crate) mod tests {
 
     #[test]
     fn raydium_v4_status_gates_swaps() {
-        let pool = fixture!("raydium_v4_sol_usdc.json");
+        let pool = fixture("raydium_v4_sol_usdc");
         let venues = mainnet_venues();
         let stables = [(b(USDC), 6)];
         let read = |status: u64, open_time: u64| {

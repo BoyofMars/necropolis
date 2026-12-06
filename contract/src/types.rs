@@ -1,3 +1,4 @@
+pub use crate::market::Venue;
 use near_sdk::json_types::{U64, U128};
 use near_sdk::{AccountId, near};
 
@@ -334,26 +335,55 @@ pub struct StableMint {
     pub decimals: u8,
 }
 
-/// What the contract accepts as a market: AMM programs whose pool layout it
-/// parses, and stablecoins it prices at $1.
+/// A Solana program whose markets the contract reads, and the layout it uses.
+#[near(serializers = [borsh, json])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VenueProgram {
+    pub venue: Venue,
+    pub program: String,
+}
+
+/// Where SOL's USD price comes from: a Pyth `PriceUpdateV2` account, read by
+/// the MPC network in the same request as a SOL-quoted market.
+#[near(serializers = [borsh, json])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SolUsdFeed {
+    /// the Pyth receiver program, which owns every verified price update
+    pub receiver: String,
+    /// Pyth feed id, hex
+    pub feed_id: String,
+    pub max_age_secs: u32,
+}
+
+/// What the contract accepts as a market: the programs whose layouts it
+/// parses, the stablecoins it prices at $1, and its SOL/USD source.
 #[near(serializers = [borsh, json])]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MarketConfig {
-    pub amm_programs: Vec<String>,
+    pub venues: Vec<VenueProgram>,
     pub stable_mints: Vec<StableMint>,
+    /// without one, SOL-quoted markets are refused
+    pub sol_usd: Option<SolUsdFeed>,
 }
 
 /// A plot's market, fixed by the first MPC-verified reading. From then on the
-/// plot only accepts readings of this pool.
+/// plot only accepts readings of this market, except that a pump.fun bonding
+/// curve gives way to the PumpSwap pool its coin graduates into.
 #[near(serializers = [borsh, json])]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PoolBinding {
+    /// the pool, or the bonding curve
     pub pool: String,
+    pub venue: Venue,
     pub program: String,
-    pub token_vault: String,
-    pub quote_vault: String,
+    /// `None` for a bonding curve, which holds its reserves in its own data
+    pub token_vault: Option<String>,
+    pub quote_vault: Option<String>,
+    /// WSOL for SOL
     pub quote_mint: String,
     pub bound_at: U64,
+    /// the bonding curve this pool replaced when the coin graduated
+    pub migrated_from: Option<String>,
 }
 
 /// The latest market reading the MPC network confirmed for a plot.
@@ -363,9 +393,16 @@ pub struct MarketReading {
     pub liquidity_usd: U64,
     pub price_usd_e18: U128,
     pub market_cap_usd: U64,
+    /// the reserves trades price on (virtual reserves included)
     pub token_reserve: U64,
     pub quote_reserve: U64,
+    /// the quote that is really there; liquidity counts only this
+    pub real_quote_reserve: U64,
     pub supply: U64,
+    /// USD per whole quote token, 1e18: 1e18 for a stablecoin, Pyth's low edge for SOL
+    pub quote_usd_e18: U128,
+    /// the Pyth account SOL was priced from (base58), for a SOL-quoted market
+    pub price_feed: Option<String>,
     /// Solana tx the request was anchored to (base58)
     pub anchor_tx: String,
     /// sha256 of the MPC-signed foreign-tx payload
