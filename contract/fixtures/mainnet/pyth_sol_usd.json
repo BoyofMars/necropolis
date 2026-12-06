@@ -1,0 +1,14 @@
+{
+ "note": "Pyth SOL/USD push feed (shard 0), a PriceUpdateV2 account owned by the Pyth receiver program.",
+ "rpc": "https://api.mainnet-beta.solana.com getMultipleAccounts",
+ "commitment": "finalized",
+ "slot": 478305707,
+ "fetched": "2026-12-06",
+ "accounts": [
+  {
+   "key": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+   "owner": "rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ",
+   "data": "22f123639d7ef4cd60314704340deddf371fd42472148f248e9d1a6d1a5eb2ac3acd8b7fd5d6b24301ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56da547b96f010000004f9b170000000000f8ffffff39bc156b0000000038bc156b000000008ae1b46f010000009f611b0000000000db5c821c0000000000"
+  }
+ ]
+}

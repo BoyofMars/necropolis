@@ -827,16 +827,17 @@ impl Contract {
         }
         let cfg = self.market_config();
         let decode = |s: &str| solana::b58(s).unwrap_or_else(|e| fail(e));
-        let amm: Vec<[u8; 32]> = cfg.amm_programs.iter().map(|p| decode(p)).collect();
+        let venues: Vec<([u8; 32], market::Venue)> = cfg.amm_programs.iter().map(|p| (decode(p), market::Venue::RaydiumCpmm)).collect();
         let stables: Vec<([u8; 32], u8)> = cfg.stable_mints.iter().map(|s| (decode(&s.mint), s.decimals)).collect();
         let snaps: Vec<([u8; 32], Vec<u8>)> = accounts.iter().map(|a| (decode(&a.owner), a.data.0.clone())).collect();
-        let prepared = market::prepare(decode(&plot.token), plot.decimals, decode(&pool), &snaps, &amm, &stables)
+        let rules = market::Rules { venues: &venues, stables: &stables, sol_feed: None, now_secs: now_secs() };
+        let prepared = market::prepare(decode(&plot.token), plot.decimals, decode(&pool), None, &snaps, &rules)
             .unwrap_or_else(|e| fail(e));
         let sig = bs58::decode(&anchor_tx).into_vec().unwrap_or_else(|_| fail("invalid anchor tx"));
         let sig: [u8; 64] = sig.try_into().unwrap_or_else(|_| fail("anchor tx signature must be 64 bytes"));
         let req = ForeignRequest::SolanaAccounts {
             tx_signature: sig,
-            accounts: prepared.keys.to_vec(),
+            accounts: prepared.keys.clone(),
             finality: SvmFinality::Finalized,
         };
         let program = snaps[0].0;
@@ -850,8 +851,8 @@ impl Contract {
         let binding = PoolBinding {
             pool,
             program: solana::to_b58(&program),
-            token_vault: solana::to_b58(&prepared.keys[1]),
-            quote_vault: solana::to_b58(&prepared.keys[2]),
+            token_vault: prepared.token_vault.map(|k| solana::to_b58(&k)).unwrap_or_default(),
+            quote_vault: prepared.quote_vault.map(|k| solana::to_b58(&k)).unwrap_or_default(),
             quote_mint: solana::to_b58(&prepared.quote_mint),
             bound_at: now,
         };
