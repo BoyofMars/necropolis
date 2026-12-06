@@ -38,6 +38,16 @@ impl Contract {
         self.coroners.iter().cloned().collect()
     }
 
+    /// How many coroners must report the same moment before the rite moves.
+    pub fn get_quorum(&self) -> Quorum {
+        self.quorum()
+    }
+
+    /// Coroners' reports for a plot that are waiting for the quorum.
+    pub fn get_vitals_reports(&self, plot_id: String) -> Vec<VitalsReport> {
+        self.vitals_reports(&plot_id)
+    }
+
     pub fn get_stats(&self) -> Stats {
         Stats {
             graves: self.graves.len() as u64,

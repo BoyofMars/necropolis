@@ -103,6 +103,26 @@ pub struct Observation {
     pub sources: u8,
 }
 
+/// How many coroners must report the same moment before the rite moves (see
+/// `quorum.rs`). Owner-set. The default, one coroner, is the v1 behaviour.
+#[near(serializers = [borsh, json])]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Quorum {
+    /// distinct current coroners whose reports must count
+    pub min_coroners: u8,
+    /// reports count together only if measured within this many seconds of
+    /// the report that completes the quorum
+    pub max_report_age_secs: u32,
+}
+
+/// A coroner's report for a plot, waiting for the quorum.
+#[near(serializers = [json])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VitalsReport {
+    pub coroner: AccountId,
+    pub observation: Observation,
+}
+
 #[near(serializers = [borsh, json])]
 #[serde(tag = "kind", rename_all = "SCREAMING_SNAKE_CASE")]
 #[derive(Clone, Debug, PartialEq, Eq)]
