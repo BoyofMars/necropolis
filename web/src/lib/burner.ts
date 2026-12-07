@@ -59,7 +59,7 @@ export function exportBurnerSecret(): string | null {
 
 export class BurnerWalletAdapter extends BaseMessageSignerWalletAdapter {
   name = BurnerWalletName;
-  url = "https://necropolis-wine.vercel.app";
+  url = "https://necropolis.wtf";
   icon = ICON;
   readonly supportedTransactionVersions = new Set(["legacy", 0] as const);
   private kp: Keypair | null = null;
