@@ -7,6 +7,9 @@
 use crate::types::{Observation, PlotState, Terms};
 use near_sdk::json_types::U64;
 
+/// Coroners may not report the future; this much clock skew is allowed.
+pub const CLOCK_SKEW_SECS: u64 = 60;
+
 pub fn required_volume(terms: &Terms, peak_daily_volume_usd: u64) -> u64 {
     let share = (peak_daily_volume_usd as u128 * terms.min_peak_volume_share_bps as u128 / 10_000) as u64;
     terms.min_volume_24h_usd.0.max(share)
@@ -66,8 +69,7 @@ pub fn advance(
     event_id: u32,
 ) -> Result<(PlotState, Transition), &'static str> {
     let t = o.t.0;
-    // Coroners may not report the future (60s clock skew allowed).
-    if t > now + 60 {
+    if t > now + CLOCK_SKEW_SECS {
         return Err("observation is in the future");
     }
     match state {

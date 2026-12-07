@@ -8,8 +8,9 @@
 //! * **Verify** â€” the NEAR MPC network independently reads the deposit on the
 //!   origin chain (`verify_foreign_transaction`) and the contract mints a grave
 //!   (NEP-171) only if the MPC attestation matches the claimed deposit exactly.
-//! * **Rite** â€” coroners report vital signs; the contract decides, from terms
-//!   frozen when the plot opened, whether a token stirs, falls back or rises.
+//! * **Rite** â€” coroners report vital signs, combined across a quorum of
+//!   them; the contract decides, from terms frozen when the plot opened,
+//!   whether a token stirs, falls back or rises.
 //! * **Raise** â€” once risen, the contract builds the payout transaction itself
 //!   and has the MPC network sign it: 80% back to the owner, 20% tithe to the
 //!   ossuary, which is shared by every other grave in the cemetery.
@@ -30,6 +31,7 @@ pub mod evm;
 pub mod foreign;
 pub mod market;
 pub mod nft;
+pub mod quorum;
 pub mod rite;
 pub mod solana;
 pub mod types;
@@ -56,6 +58,14 @@ fn binding_key(plot_id: &str) -> Vec<u8> {
 fn reading_key(plot_id: &str) -> Vec<u8> {
     [b"mkt:read:".as_slice(), plot_id.as_bytes()].concat()
 }
+// The coroner quorum, likewise.
+const QUORUM_KEY: &[u8] = b"vit:cfg";
+/// Account ids never contain '/', so (plot, coroner) pairs map to distinct keys.
+fn report_key(plot_id: &str, coroner: &AccountId) -> Vec<u8> {
+    format!("vit:rep:{}/{}", plot_id, coroner).into_bytes()
+}
+const DEFAULT_REPORT_AGE_SECS: u32 = 600;
+const MAX_REPORT_AGE_SECS: u32 = 3_600;
 const CANDLE_TOTAL_KEY: &[u8] = b"cdl:total";
 fn candle_key(grave_id: u64, mourner: &AccountId) -> Vec<u8> {
     format!("cdl:{}:{}", grave_id, mourner).into_bytes()
@@ -343,7 +353,26 @@ impl Contract {
 
     pub fn remove_coroner(&mut self, account_id: AccountId) {
         self.assert_owner();
-        self.coroners.remove(&account_id);
+        if self.coroners.remove(&account_id) {
+            require!(
+                self.coroners.len() >= self.quorum().min_coroners as u32,
+                "the quorum needs more coroners than would remain"
+            );
+        }
+    }
+
+    /// How many coroners must report the same moment before the rite moves.
+    /// Owner only (frozen once the contract is locked).
+    pub fn set_quorum(&mut self, quorum: Quorum) {
+        self.assert_owner();
+        require!(quorum.min_coroners >= 1, "the quorum is at least one coroner");
+        require!(quorum.min_coroners as u32 <= self.coroners.len(), "the quorum cannot exceed the number of coroners");
+        require!(
+            (1..=MAX_REPORT_AGE_SECS).contains(&quorum.max_report_age_secs),
+            "max_report_age_secs must be between 1 and 3600"
+        );
+        raw_set(QUORUM_KEY, &quorum);
+        events::emit("quorum_set", json!(quorum));
     }
 
     pub fn set_nft_base_uri(&mut self, base_uri: Option<String>) {
@@ -498,14 +527,29 @@ impl Contract {
 
     // ------------------------------------------------------------------- rite
 
-    /// Report vital signs for a plot. The contract applies the rite.
+    /// Report vital signs for a plot. Once enough coroners have reported the
+    /// same moment (`get_quorum`), the contract combines their reports and
+    /// applies the rite; until then the report waits and the plot's state is
+    /// returned unchanged.
     pub fn observe(&mut self, plot_id: String, observation: Observation) -> PlotState {
         self.assert_coroner();
         require!(
             raw_get::<PoolBinding>(&binding_key(&plot_id)).is_none(),
             "this plot's market is read by the MPC network: use observe_market"
         );
-        self.apply_observation(plot_id, observation)
+        match self.agree(&plot_id, observation) {
+            Some(o) => self.apply_observation(plot_id, o),
+            None => self.plots.get(&plot_id).map(|p| p.state.clone()).unwrap_or_else(|| fail("plot not found")),
+        }
+    }
+
+    /// Report vital signs for a plot without running the rite: the report
+    /// waits for another coroner's `observe` or `observe_market` to complete
+    /// the quorum. Works for MPC-read markets too, where only the activity
+    /// fields (volume, traders, flagged share, sources) matter.
+    pub fn report_vitals(&mut self, plot_id: String, observation: Observation) {
+        self.assert_coroner();
+        self.record_report(&plot_id, &observation);
     }
 
     /// Report vital signs for a plot whose market the NEAR MPC network reads
@@ -516,9 +560,11 @@ impl Contract {
     /// account named by `price_feed`. The contract checks them, computes
     /// liquidity, price and market cap itself, and sends their hash to the MPC
     /// network as the expected answer. The rite runs only if the MPC network
-    /// independently read exactly that state. The coroner's own liquidity,
-    /// price and market cap are discarded; only its volume and trader counts
-    /// are used.
+    /// independently read exactly that state. The coroners' own liquidity,
+    /// price and market cap are discarded; their volume, traders, flagged
+    /// share and sources are combined across the quorum. Until the quorum is
+    /// met the report waits, nothing is sent to the MPC network and this
+    /// returns `null`.
     pub fn observe_market(
         &mut self,
         plot_id: String,
@@ -527,9 +573,12 @@ impl Contract {
         anchor_tx: String,
         accounts: Vec<AccountSnapshot>,
         price_feed: Option<String>,
-    ) -> Promise {
+    ) -> PromiseOrValue<Option<PlotState>> {
         self.assert_coroner();
-        let (args, o, binding, reading) = self.prepare_market(&plot_id, observation, pool, anchor_tx, accounts, price_feed);
+        let Some(agreed) = self.agree(&plot_id, observation) else {
+            return PromiseOrValue::Value(None);
+        };
+        let (args, o, binding, reading) = self.prepare_market(&plot_id, agreed, pool, anchor_tx, accounts, price_feed);
         Promise::new(self.config.mpc_signer.clone())
             .function_call("verify_foreign_transaction", args.into_bytes(), ONE_YOCTO, GAS_VERIFY)
             .then(
@@ -537,6 +586,7 @@ impl Contract {
                     .with_static_gas(GAS_ON_MARKET)
                     .on_market_verified(plot_id, o, binding, reading),
             )
+            .into()
     }
 
     #[private]
@@ -973,6 +1023,76 @@ impl Contract {
 
     pub(crate) fn market_reading(&self, plot_id: &str) -> Option<MarketReading> {
         raw_get(&reading_key(plot_id))
+    }
+
+    /// The coroner quorum: owner-set, or one coroner (the v1 behaviour).
+    pub(crate) fn quorum(&self) -> Quorum {
+        raw_get(QUORUM_KEY).unwrap_or(Quorum { min_coroners: 1, max_report_age_secs: DEFAULT_REPORT_AGE_SECS })
+    }
+
+    /// Reports from current coroners waiting for the quorum.
+    pub(crate) fn vitals_reports(&self, plot_id: &str) -> Vec<VitalsReport> {
+        self.coroners
+            .iter()
+            .filter_map(|c| {
+                raw_get::<Observation>(&report_key(plot_id, c)).map(|o| VitalsReport { coroner: c.clone(), observation: o })
+            })
+            .collect()
+    }
+
+    /// Store the calling coroner's report for a plot, replacing its last one.
+    fn record_report(&mut self, plot_id: &str, o: &Observation) {
+        let plot = self.plots.get(plot_id).unwrap_or_else(|| fail("plot not found"));
+        require!(!matches!(plot.state, PlotState::Risen { .. }), "plot has already risen");
+        require!(o.t.0 <= now_secs() + rite::CLOCK_SKEW_SECS, "observation is in the future");
+        let coroner = env::predecessor_account_id();
+        let key = report_key(plot_id, &coroner);
+        if let Some(last) = raw_get::<Observation>(&key) {
+            require!(o.t.0 > last.t.0, "reports must move forward in time");
+        }
+        raw_set(&key, o);
+        events::emit("vitals_reported", json!({ "plot_id": plot_id, "coroner": coroner, "t": o.t }));
+    }
+
+    /// Record the caller's report, then, if enough current coroners have
+    /// reported the same moment, consume their reports and return the
+    /// combined observation (see `quorum.rs`). Each report counts once.
+    pub(crate) fn agree(&mut self, plot_id: &str, o: Observation) -> Option<Observation> {
+        self.record_report(plot_id, &o);
+        let q = self.quorum();
+        let counted: Vec<VitalsReport> = self
+            .vitals_reports(plot_id)
+            .into_iter()
+            .filter(|r| quorum::same_moment(r.observation.t.0, o.t.0, q.max_report_age_secs))
+            .collect();
+        if counted.len() < q.min_coroners as usize {
+            events::emit(
+                "awaiting_quorum",
+                json!({ "plot_id": plot_id, "t": o.t, "reports": counted.len(), "needed": q.min_coroners }),
+            );
+            return None;
+        }
+        for r in &counted {
+            env::storage_remove(&report_key(plot_id, &r.coroner));
+        }
+        let reports: Vec<Observation> = counted.iter().map(|r| r.observation.clone()).collect();
+        let combined = quorum::combine(&reports, o.t);
+        let coroners: Vec<&AccountId> = counted.iter().map(|r| &r.coroner).collect();
+        events::emit(
+            "vitals_agreed",
+            json!({
+                "plot_id": plot_id,
+                "t": combined.t,
+                "coroners": coroners,
+                "liquidity_usd": combined.liquidity_usd,
+                "market_cap_usd": combined.market_cap_usd,
+                "volume_24h_usd": combined.volume_24h_usd,
+                "traders_24h": combined.traders_24h,
+                "flagged_share_bps": combined.flagged_share_bps,
+                "sources": combined.sources,
+            }),
+        );
+        Some(combined)
     }
 
     pub(crate) fn assert_coroner(&self) {
