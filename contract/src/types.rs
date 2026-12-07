@@ -103,8 +103,9 @@ pub struct Observation {
     pub sources: u8,
 }
 
-/// How many coroners must report the same moment before the rite moves (see
-/// `quorum.rs`). Owner-set. The default, one coroner, is the v1 behaviour.
+/// How many coroners must agree before the rite moves or a burial is
+/// registered (see `quorum.rs`). Owner-set. The default, one coroner, is the
+/// v1 behaviour.
 #[near(serializers = [borsh, json])]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Quorum {
@@ -113,6 +114,16 @@ pub struct Quorum {
     /// reports count together only if measured within this many seconds of
     /// the report that completes the quorum
     pub max_report_age_secs: u32,
+}
+
+/// A coroner's appraisal of a burial, waiting for the quorum.
+#[near(serializers = [borsh, json])]
+#[derive(Clone, Debug)]
+pub struct AppraisalReport {
+    pub coroner: AccountId,
+    pub appraisal: Appraisal,
+    /// when the contract recorded it, unix seconds
+    pub at: U64,
 }
 
 /// A coroner's report for a plot, waiting for the quorum.

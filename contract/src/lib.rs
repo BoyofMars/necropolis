@@ -64,6 +64,10 @@ const QUORUM_KEY: &[u8] = b"vit:cfg";
 fn report_key(plot_id: &str, coroner: &AccountId) -> Vec<u8> {
     format!("vit:rep:{}/{}", plot_id, coroner).into_bytes()
 }
+/// Grave paths and account ids never contain '#'.
+fn appraisal_key(path: &str, coroner: &AccountId) -> Vec<u8> {
+    format!("apr:{}#{}", path, coroner).into_bytes()
+}
 const DEFAULT_REPORT_AGE_SECS: u32 = 600;
 const MAX_REPORT_AGE_SECS: u32 = 3_600;
 const CANDLE_TOTAL_KEY: &[u8] = b"cdl:total";
@@ -409,7 +413,14 @@ impl Contract {
     /// Register a burial. Called by a coroner (who appraises the grave) after
     /// the holder has sent tokens to the grave address. The deposit itself is
     /// verified by the NEAR MPC network before any grave is minted.
-    pub fn bury(&mut self, args: BuryArgs) -> Promise {
+    ///
+    /// The grave is appraised by the quorum: the caller's appraisal is
+    /// combined with the recent ones other coroners gave through `appraise`
+    /// (see `quorum.rs`). Until enough coroners have appraised it, the
+    /// caller's appraisal waits, nothing is registered and this returns
+    /// `null`; any coroner may call `bury` again with the same burial to
+    /// complete it.
+    pub fn bury(&mut self, args: BuryArgs) -> PromiseOrValue<Option<u64>> {
         self.assert_coroner();
         self.assert_chain(args.chain);
         let chain = args.chain;
@@ -437,12 +448,17 @@ impl Contract {
             (DepositProof::Solana { .. }, true) | (DepositProof::Evm { .. }, false) => {}
             _ => fail("deposit proof does not match the chain"),
         }
-        if !self.plots.contains_key(&plot_id(chain, &token)) {
+        let opens_plot = !self.plots.contains_key(&plot_id(chain, &token));
+        if opens_plot {
             require!(args.appraisal.plot.is_some(), "the first burial of a token must include a plot baseline");
         }
+        let Some(appraisal) = self.agree_appraisal(&path, args.appraisal.clone(), opens_plot) else {
+            return PromiseOrValue::Value(None);
+        };
         let mut args = args;
         args.token = token;
         args.origin_owner = origin;
+        args.appraisal = appraisal;
         self.pending_deposits.insert(deposit_key.clone());
         self.pending.insert(
             path.clone(),
@@ -461,6 +477,17 @@ impl Contract {
         Promise::new(self.config.mpc_signer.clone())
             .function_call("derived_public_key", derive.to_string().into_bytes(), ZERO, GAS_DERIVE)
             .then(Self::ext(env::current_account_id()).with_static_gas(GAS_ON_DERIVED).on_grave_address(path))
+            .into()
+    }
+
+    /// Appraise a burial without registering it: the appraisal waits for a
+    /// coroner's `bury` of the same burial to complete the quorum.
+    pub fn appraise(&mut self, chain: Chain, token: String, origin_owner: String, nonce: u32, appraisal: Appraisal) {
+        self.assert_coroner();
+        self.assert_chain(chain);
+        let token = canonical_address(chain, &token).unwrap_or_else(|e| fail(e));
+        let origin = canonical_address(chain, &origin_owner).unwrap_or_else(|e| fail(e));
+        self.record_appraisal(&grave_path(chain, &token, &origin, nonce), appraisal);
     }
 
     #[private]
@@ -1093,6 +1120,64 @@ impl Contract {
             }),
         );
         Some(combined)
+    }
+
+    /// Appraisals from current coroners waiting for the quorum.
+    pub(crate) fn appraisal_reports(&self, path: &str) -> Vec<AppraisalReport> {
+        self.coroners.iter().filter_map(|c| raw_get::<AppraisalReport>(&appraisal_key(path, c))).collect()
+    }
+
+    /// Store the calling coroner's appraisal of a burial, replacing its last one.
+    fn record_appraisal(&mut self, path: &str, appraisal: Appraisal) {
+        require!(
+            !self.grave_by_path.contains_key(path) && !self.pending.contains_key(path),
+            "this grave address is already registered"
+        );
+        let coroner = env::predecessor_account_id();
+        raw_set(&appraisal_key(path, &coroner), &AppraisalReport { coroner: coroner.clone(), appraisal, at: U64(now_secs()) });
+        events::emit("appraisal_reported", json!({ "path": path, "coroner": coroner }));
+    }
+
+    /// Record the caller's appraisal, then, if enough current coroners have
+    /// appraised the burial recently, consume their appraisals and return the
+    /// combined one. A burial that opens a plot counts only appraisals with a
+    /// plot baseline.
+    pub(crate) fn agree_appraisal(&mut self, path: &str, own: Appraisal, opens_plot: bool) -> Option<Appraisal> {
+        self.record_appraisal(path, own.clone());
+        let q = self.quorum();
+        let now = now_secs();
+        let counted: Vec<AppraisalReport> = self
+            .appraisal_reports(path)
+            .into_iter()
+            .filter(|r| now.saturating_sub(r.at.0) <= q.max_report_age_secs as u64)
+            .filter(|r| !opens_plot || r.appraisal.plot.is_some())
+            .collect();
+        if counted.len() < q.min_coroners as usize {
+            events::emit(
+                "awaiting_appraisals",
+                json!({ "path": path, "appraisals": counted.len(), "needed": q.min_coroners }),
+            );
+            return None;
+        }
+        for r in &counted {
+            env::storage_remove(&appraisal_key(path, &r.coroner));
+        }
+        let all: Vec<Appraisal> = counted.iter().map(|r| r.appraisal.clone()).collect();
+        let a = quorum::combine_appraisals(&own, &all);
+        let coroners: Vec<&AccountId> = counted.iter().map(|r| &r.coroner).collect();
+        events::emit(
+            "appraisal_agreed",
+            json!({
+                "path": path,
+                "coroners": coroners,
+                "decimals": a.decimals,
+                "value_usd_e6": a.value_usd_e6,
+                "weight_usd_e6": a.weight_usd_e6,
+                "death_score": a.death_score,
+                "plot": a.plot,
+            }),
+        );
+        Some(a)
     }
 
     pub(crate) fn assert_coroner(&self) {

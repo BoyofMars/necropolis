@@ -48,6 +48,12 @@ impl Contract {
         self.vitals_reports(&plot_id)
     }
 
+    /// Coroners' appraisals of a burial that are waiting for the quorum, by
+    /// grave path (`get_grave_path`). Stale ones are listed but don't count.
+    pub fn get_appraisals(&self, path: String) -> Vec<AppraisalReport> {
+        self.appraisal_reports(&path)
+    }
+
     pub fn get_stats(&self) -> Stats {
         Stats {
             graves: self.graves.len() as u64,

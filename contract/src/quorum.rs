@@ -17,8 +17,16 @@
 //! For MPC-read markets the NEAR MPC network replaces liquidity, price and
 //! market cap; the quorum still decides volume, traders, flagged share and
 //! sources.
+//!
+//! Burial appraisals go through the same quorum, combined on the side that
+//! gives a grave less: the lower median of value, weight, death score and the
+//! plot's weight cap, and the upper median of the baseline market cap and
+//! peak volume that a new plot must beat to rise. Decimals take the lower
+//! median, which is the honest value under an honest majority (and a wrong
+//! value only stalls a market read, which checks the mint). Symbol, name,
+//! image and model version are labels and come from the registering coroner.
 
-use crate::types::Observation;
+use crate::types::{Appraisal, Observation, PlotBaseline};
 use near_sdk::json_types::{U64, U128};
 
 /// The middle value, or the lower of the two middle values for an even count.
@@ -53,6 +61,29 @@ pub fn combine(reports: &[Observation], t: U64) -> Observation {
         traders_24h: pick(reports, |o| o.traders_24h, lower_median),
         flagged_share_bps: pick(reports, |o| o.flagged_share_bps, upper_median),
         sources: pick(reports, |o| o.sources, lower_median),
+    }
+}
+
+/// Combine appraisals of one burial. `own` is the registering coroner's and
+/// must be among `all`. The plot baseline is kept only if every appraisal has
+/// one.
+pub fn combine_appraisals(own: &Appraisal, all: &[Appraisal]) -> Appraisal {
+    let bases: Vec<&PlotBaseline> = all.iter().filter_map(|a| a.plot.as_ref()).collect();
+    let plot = (bases.len() == all.len()).then(|| PlotBaseline {
+        baseline_mcap_usd: U64(upper_median(bases.iter().map(|b| b.baseline_mcap_usd.0).collect())),
+        peak_daily_volume_usd: U64(upper_median(bases.iter().map(|b| b.peak_daily_volume_usd.0).collect())),
+        weight_cap_usd_e6: U64(lower_median(bases.iter().map(|b| b.weight_cap_usd_e6.0).collect())),
+    });
+    Appraisal {
+        symbol: own.symbol.clone(),
+        name: own.name.clone(),
+        image: own.image.clone(),
+        model_version: own.model_version.clone(),
+        decimals: lower_median(all.iter().map(|a| a.decimals).collect()),
+        value_usd_e6: U64(lower_median(all.iter().map(|a| a.value_usd_e6.0).collect())),
+        weight_usd_e6: U64(lower_median(all.iter().map(|a| a.weight_usd_e6.0).collect())),
+        death_score: lower_median(all.iter().map(|a| a.death_score).collect()),
+        plot,
     }
 }
 
@@ -109,6 +140,48 @@ mod tests {
         let reports = [report(5_000_000, 9_000, 0), report(10_000, 45, 2_100), report(5_000_000, 9_000, 0), report(9_000, 40, 2_000)];
         let o = combine(&reports, U64(1_000));
         assert_eq!((o.volume_24h_usd, o.traders_24h, o.flagged_share_bps), (U64(10_000), 45, 2_000));
+    }
+
+    fn appraisal(weight: u64, death_score: u8, base: Option<(u64, u64, u64)>) -> Appraisal {
+        Appraisal {
+            symbol: "RUG".into(),
+            name: "Rugged".into(),
+            decimals: 6,
+            image: None,
+            value_usd_e6: U64(weight),
+            weight_usd_e6: U64(weight),
+            death_score,
+            model_version: "dm-1.0".into(),
+            plot: base.map(|(mcap, peak, cap)| PlotBaseline {
+                baseline_mcap_usd: U64(mcap),
+                peak_daily_volume_usd: U64(peak),
+                weight_cap_usd_e6: U64(cap),
+            }),
+        }
+    }
+
+    #[test]
+    fn a_lying_appraiser_cannot_inflate_a_grave_or_ease_a_rising() {
+        let own = appraisal(50_000_000, 91, Some((40_000, 900_000, 1_000_000_000)));
+        let honest = appraisal(40_000_000, 88, Some((45_000, 950_000, 800_000_000)));
+        let mut liar = appraisal(900_000_000, 100, Some((1_000, 10, 1_000_000_000_000)));
+        liar.decimals = 9;
+        liar.symbol = "LIE".into();
+        let a = combine_appraisals(&own, &[liar, own.clone(), honest]);
+        // every field lands on an honest coroner's value
+        assert_eq!((a.weight_usd_e6.0, a.value_usd_e6.0, a.death_score, a.decimals), (50_000_000, 50_000_000, 91, 6));
+        let b = a.plot.unwrap();
+        assert_eq!(b.baseline_mcap_usd.0, 40_000);
+        assert_eq!(b.peak_daily_volume_usd.0, 900_000);
+        assert_eq!(b.weight_cap_usd_e6.0, 1_000_000_000);
+        assert_eq!(a.symbol, "RUG");
+    }
+
+    #[test]
+    fn a_baseline_counts_only_if_every_appraiser_gave_one() {
+        let own = appraisal(50_000_000, 91, Some((40_000, 900_000, 1_000_000_000)));
+        let a = combine_appraisals(&own, &[own.clone(), appraisal(50_000_000, 91, None)]);
+        assert!(a.plot.is_none());
     }
 
     #[test]
