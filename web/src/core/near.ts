@@ -2,6 +2,8 @@
  * NEAR read access (browser + server). Plain JSON-RPC, no wallet needed:
  * the grave registry is public state anyone can read and verify.
  */
+import type { Venue } from "./venues";
+
 export const NETWORK = (process.env.NEXT_PUBLIC_NETWORK ?? "testnet") as "testnet" | "mainnet";
 export const CONTRACT_ID = process.env.NEXT_PUBLIC_CONTRACT_ID ?? "necropolis.testnet";
 export const MPC_SIGNER = process.env.NEXT_PUBLIC_MPC_SIGNER ?? (NETWORK === "mainnet" ? "v1.signer" : "v1.signer-prod.testnet");
@@ -257,27 +259,59 @@ export interface BonesLogJson {
   note: string;
 }
 
-/** A plot's market, fixed by its first MPC-verified reading. */
+/** A plot's market, fixed by its first MPC-verified reading. Fields marked v2 are absent on v1. */
 export interface PoolBindingJson {
   pool: string;
+  /** v2. v1 binds Raydium CPMM pools only. */
+  venue?: Venue;
   program: string;
-  token_vault: string;
-  quote_vault: string;
+  /** null for a bonding curve (v2) */
+  token_vault: string | null;
+  quote_vault: string | null;
   quote_mint: string;
   bound_at: U64;
+  /** v2: the bonding curve this pool replaced when the coin graduated */
+  migrated_from?: string | null;
 }
 
-/** The latest market reading the NEAR MPC network confirmed for a plot. */
+/** The latest market reading the NEAR MPC network confirmed for a plot. Fields marked v2 are absent on v1. */
 export interface MarketReadingJson {
   liquidity_usd: U64;
   price_usd_e18: U128;
   market_cap_usd: U64;
   token_reserve: U64;
   quote_reserve: U64;
+  /** v2: the quote actually deposited (a curve's virtual reserve excluded) */
+  real_quote_reserve?: U64;
   supply: U64;
+  /** v2: USD per whole quote token, e18 */
+  quote_usd_e18?: U128;
+  /** v2: the Pyth account SOL was priced from */
+  price_feed?: string | null;
   anchor_tx: string;
   proof_hash: string;
   at: U64;
+}
+
+/** v2: how many coroners must agree before the rite moves or a burial registers. */
+export interface QuorumJson {
+  min_coroners: number;
+  max_report_age_secs: number;
+}
+
+let v2Probe: Promise<boolean> | null = null;
+
+/** Whether CONTRACT_ID runs the v2 contract (MPC-read pump.fun markets, coroner quorum). Asked once. */
+export function isV2Contract(): Promise<boolean> {
+  v2Probe ??= nearView<QuorumJson>("get_quorum").then(
+    () => true,
+    (e: unknown) => {
+      if (String(e).includes("MethodNotFound")) return false;
+      v2Probe = null;
+      throw e;
+    },
+  );
+  return v2Probe;
 }
 
 export const registry = {
