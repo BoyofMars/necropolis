@@ -303,6 +303,12 @@ export async function confirmBurial(input: ConfirmInput): Promise<ConfirmResult>
     if (burial) return { stage: "buried", graveId: Number(burial.data.grave_id), nearTx: res.hash };
     const failed = events.find((e) => e.event === "burial_failed");
     if (failed) return { stage: "failed", reason: String(failed.data.reason), nearTx: res.hash };
+    // v2: our appraisal waits for other coroners'; the next poll calls bury again
+    const awaiting = events.find((e) => e.event === "awaiting_appraisals");
+    if (awaiting) {
+      const { appraisals, needed } = awaiting.data as { appraisals: number; needed: number };
+      return { stage: "verifying", detail: `Waiting for the coroners to appraise this burial (${appraisals} of ${needed})…` };
+    }
     const again = await registry.graveIdForPath(path);
     if (again !== null && again !== undefined) return { stage: "buried", graveId: again, nearTx: res.hash };
     return { stage: "failed", reason: "NEAR did not register the burial.", nearTx: res.hash };

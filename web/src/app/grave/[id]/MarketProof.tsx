@@ -2,7 +2,15 @@
 
 import { CHAINS, shortAddress, type ChainId } from "@/core/chains";
 import { MPC_SIGNER, nearAccountUrl, type MarketReadingJson, type PoolBindingJson } from "@/core/near";
+import type { Venue } from "@/core/venues";
 import { ago, usd } from "@/lib/format";
+
+/** Kept here rather than imported from core/venues, which pulls @solana/web3.js into this page. */
+const POOL_NAMES: Record<Exclude<Venue, "PumpCurve">, string> = {
+  RaydiumCpmm: "Raydium pool",
+  RaydiumAmmV4: "Raydium AMM v4 pool",
+  PumpSwap: "PumpSwap pool",
+};
 
 /** Rite checks whose numbers come from the MPC-read pool, not the coroner. */
 export const MPC_READ_CHECKS = new Set(["liquidity", "marketCap"]);
@@ -14,6 +22,10 @@ export const MPC_READ_CHECKS = new Set(["liquidity", "marketCap"]);
 export function MarketProof({ chain, binding, reading }: { chain: ChainId; binding: PoolBindingJson; reading: MarketReadingJson | null }) {
   const ch = CHAINS[chain];
   const price = reading ? Number(BigInt(reading.price_usd_e18)) / 1e18 : 0;
+  // v1 bindings carry no venue: they are all Raydium CPMM pools
+  const venue = binding.venue ?? "RaydiumCpmm";
+  const reads = venue === "PumpCurve" ? "this pump.fun bonding curve and the token’s mint" : `this ${POOL_NAMES[venue]}, its vaults and the token’s mint`;
+  const curve = venue === "PumpCurve";
   return (
     <div className="mt-6 rounded-[14px] border border-alive/30 bg-loam/50 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -24,9 +36,9 @@ export function MarketProof({ chain, binding, reading }: { chain: ChainId; bindi
         {reading && <span className="text-xs text-bone-4">last read {ago(reading.at)}</span>}
       </div>
       <p className="mt-1.5 max-w-xl text-xs text-bone-3">
-        Liquidity, price and market cap don&rsquo;t come from the coroner. NEAR&rsquo;s MPC network reads this Raydium pool, its vaults and the
-        token&rsquo;s mint straight from {ch.name}, and the contract computes the numbers itself. Volume and trader counts are still reported by the
-        coroner{chain.endsWith("devnet") ? " (simulated on testnet)" : ""}.
+        Liquidity, price and market cap don&rsquo;t come from the coroner. NEAR&rsquo;s MPC network reads {reads} straight from {ch.name}
+        {reading?.price_feed ? ", with SOL priced from Pyth’s SOL/USD feed," : ""} and the contract computes the numbers itself. Volume and trader
+        counts are still reported by the coroner{chain.endsWith("devnet") ? " (simulated on testnet)" : ""}.
       </p>
       {reading && (
         <dl className="mt-4 grid grid-cols-3 gap-3">
@@ -44,8 +56,14 @@ export function MarketProof({ chain, binding, reading }: { chain: ChainId; bindi
       )}
       <dl className="mt-4 space-y-1.5 text-xs">
         {[
-          ["Pool", <a key="p" className="font-mono text-ember hover:underline" href={ch.explorer.address(binding.pool)} target="_blank" rel="noreferrer">{shortAddress(binding.pool, 6, 6)} ↗</a>],
+          [curve ? "Curve" : "Pool", <a key="p" className="font-mono text-ember hover:underline" href={ch.explorer.address(binding.pool)} target="_blank" rel="noreferrer">{shortAddress(binding.pool, 6, 6)} ↗</a>],
+          ...(binding.migrated_from
+            ? [["Graduated from", <a key="m" className="font-mono text-ember hover:underline" href={ch.explorer.address(binding.migrated_from)} target="_blank" rel="noreferrer">{shortAddress(binding.migrated_from, 6, 6)} ↗</a>]]
+            : []),
           ["Quote", <a key="q" className="font-mono text-ember hover:underline" href={ch.explorer.address(binding.quote_mint)} target="_blank" rel="noreferrer">{shortAddress(binding.quote_mint, 6, 6)} ↗</a>],
+          ...(reading?.price_feed
+            ? [["SOL/USD", <a key="f" className="font-mono text-ember hover:underline" href={ch.explorer.address(reading.price_feed)} target="_blank" rel="noreferrer">{shortAddress(reading.price_feed, 6, 6)} ↗</a>]]
+            : []),
           ...(reading
             ? [
                 ["Anchor tx", <a key="a" className="font-mono text-ember hover:underline" href={ch.explorer.tx(reading.anchor_tx)} target="_blank" rel="noreferrer">{shortAddress(reading.anchor_tx, 6, 6)} ↗</a>],

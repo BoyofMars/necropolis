@@ -9,12 +9,14 @@
  *    trades (buys, then returning liquidity). From then on liquidity, price
  *    and market cap are read from Solana by the NEAR MPC network. The coroner
  *    reports only volume and trader counts, which are simulated on testnet.
+ *    On the v2 contract a pump.fun coin's bonding curve is found and read the
+ *    same way, and then the PumpSwap pool it graduates to.
  */
 import type { ContractChain } from "@/core/near";
-import { NETWORK, registry } from "@/core/near";
+import { NETWORK, isV2Contract, registry } from "@/core/near";
 import { falseDawnObservation, seanceObservation } from "@/core/testnet";
 import { BurialError } from "@/server/burial";
-import { knownPool, observeMarket, readPoolAccounts } from "@/server/market";
+import { currentMarket, knownPool, observeMarket, readMarketAccounts } from "@/server/market";
 import { body, fail, ok } from "@/server/respond";
 import { revivePool } from "@/server/revive";
 import { callContractRaw, parseEvents } from "@/server/sexton";
@@ -45,25 +47,36 @@ export async function POST(req: Request) {
     const step = plot.state.kind === "STIRRING" ? plot.state.count : 0;
     const observation = mode === "false-dawn" ? falseDawnObservation(now) : seanceObservation(Number(plot.baseline_mcap_usd), step, now);
 
+    const chain = plot.chain as ContractChain;
     const binding = await registry.poolBinding(plotId);
-    const pool = binding?.pool ?? knownPool(plot.chain as ContractChain, plot.symbol);
+    // A bound market (or the pool its bonding curve graduated to), a test
+    // pool, or, on v2, the token's pump.fun market. Base plots have no
+    // MPC-read market.
+    const pool = !chain.startsWith("sol")
+      ? null
+      : binding
+        ? await currentMarket(chain, plot.token, binding.pool)
+        : (knownPool(chain, plot.symbol) ?? ((await isV2Contract()) ? await currentMarket(chain, plot.token, null) : null));
     if (pool) {
       // Bound and still dead: revive the real pool before the next reading.
       if (binding && mode === "revive") {
-        const { accounts, quoteMint } = await readPoolAccounts(plot.chain as ContractChain, pool, plot.token);
-        if (quoteReserveUsd(accounts[2].data) < REVIVE_TARGET.quoteUsd * 0.9) {
+        const { venue, accounts, quoteMint } = await readMarketAccounts(chain, pool, plot.token);
+        if (venue !== "PumpCurve" && quoteReserveUsd(accounts[2].data) < REVIVE_TARGET.quoteUsd * 0.9) {
           const r = await revivePool(pool, quoteMint, REVIVE_TARGET);
           return ok({ state: plot.state, revived: r.txs, pool: r.after, waitSeconds: 20, transition: "PoolRevived" });
         }
       }
-      const m = await observeMarket(plotId, plot.chain as ContractChain, plot.token, pool, observation);
+      const m = await observeMarket(plotId, chain, plot.token, pool, observation);
       const after = await registry.plot(plotId);
       const verified = m.events.find((e) => e.event === "market_verified")?.data;
       return ok({
         state: after?.state,
-        transition: m.events.find((e) => e.event === "observation")?.data.transition ?? (m.verified ? undefined : "MarketUnverified"),
+        transition:
+          m.events.find((e) => e.event === "observation")?.data.transition ??
+          (m.awaiting ? "AwaitingQuorum" : m.verified ? undefined : "MarketUnverified"),
         risen: m.events.some((e) => e.event === "risen"),
         bound: m.events.some((e) => e.event === "pool_bound"),
+        migrated: m.events.some((e) => e.event === "pool_migrated"),
         market: verified ?? null,
         nearTx: m.nearTx,
       });
@@ -74,7 +87,8 @@ export async function POST(req: Request) {
     const after = await registry.plot(plotId);
     return ok({
       state: after?.state,
-      transition: ev.find((e) => e.event === "observation")?.data.transition,
+      // v2 holds a lone report until a quorum of coroners agree
+      transition: ev.find((e) => e.event === "observation")?.data.transition ?? (ev.some((e) => e.event === "awaiting_quorum") ? "AwaitingQuorum" : undefined),
       risen: ev.some((e) => e.event === "risen"),
       nearTx: res.hash,
       observation,
