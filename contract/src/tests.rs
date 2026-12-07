@@ -1142,3 +1142,123 @@ fn only_coroners_report_vitals() {
     ctx("random.testnet", 10_000);
     c.report_vitals(pid, alive(10_000));
 }
+
+// ----------------------------------------------------------- appraisal quorum
+
+/// A burial of MINT_OTHER, which opens a new plot, and its grave path.
+fn burial(nonce: u32, weight: u64) -> (BuryArgs, String) {
+    let args = pending(MINT_OTHER, SOL_OWNER_A, nonce, 1_000, weight, true).args;
+    (args, grave_path(Chain::SolDevnet, MINT_OTHER, SOL_OWNER_A, nonce))
+}
+
+fn appraise_as(c: &mut Contract, coroner: &str, at: u64, nonce: u32, a: Appraisal) {
+    ctx(coroner, at);
+    c.appraise(Chain::SolDevnet, MINT_OTHER.into(), SOL_OWNER_A.into(), nonce, a);
+}
+
+#[test]
+fn the_default_quorum_lets_one_coroner_register_a_burial() {
+    let mut c = contract();
+    let (args, path) = burial(7, 50_000_000);
+    ctx("coroner.testnet", 3_000);
+    assert!(matches!(c.bury(args), PromiseOrValue::Promise(_)));
+    let p = c.get_pending(path.clone()).unwrap();
+    assert_eq!(p.args.appraisal.weight_usd_e6.0, 50_000_000);
+    assert!(c.get_appraisals(path).is_empty());
+}
+
+#[test]
+fn one_coroner_cannot_register_a_burial_that_needs_two() {
+    let (mut c, _) = quorum_plot(2);
+    let (args, path) = burial(7, 50_000_000);
+    ctx(CORONERS[0], 3_000);
+    assert!(matches!(c.bury(args.clone()), PromiseOrValue::Value(None)));
+    assert!(c.get_pending(path.clone()).is_none());
+    assert!(get_logs().iter().any(|l| l.contains("awaiting_appraisals")));
+    assert_eq!(c.get_appraisals(path.clone()).len(), 1);
+
+    // a second coroner appraises lower; appraising alone registers nothing
+    let mut second = appraisal(20_000_000, true);
+    second.death_score = 70;
+    appraise_as(&mut c, CORONERS[1], 3_010, 7, second);
+    assert!(c.get_pending(path.clone()).is_none());
+
+    // the first coroner's next bury completes the quorum
+    ctx(CORONERS[0], 3_020);
+    assert!(matches!(c.bury(args), PromiseOrValue::Promise(_)));
+    assert!(get_logs().iter().any(|l| l.contains("appraisal_agreed")));
+    let a = c.get_pending(path.clone()).unwrap().args.appraisal;
+    assert_eq!((a.weight_usd_e6.0, a.death_score), (20_000_000, 70));
+    assert!(c.get_appraisals(path).is_empty(), "both appraisals are spent");
+}
+
+#[test]
+fn a_lying_appraiser_cannot_inflate_a_grave() {
+    let (mut c, _) = quorum_plot(3);
+    let mut lie = appraisal(900_000_000, true);
+    lie.death_score = 100;
+    lie.plot = Some(PlotBaseline { baseline_mcap_usd: U64(1), peak_daily_volume_usd: U64(1), weight_cap_usd_e6: U64(u64::MAX) });
+    appraise_as(&mut c, CORONERS[2], 3_000, 7, lie);
+    appraise_as(&mut c, CORONERS[1], 3_005, 7, appraisal(40_000_000, true));
+    let (args, path) = burial(7, 50_000_000);
+    ctx(CORONERS[0], 3_010);
+    c.bury(args);
+    let a = c.get_pending(path).unwrap().args.appraisal;
+    // every number is one an honest coroner gave
+    assert_eq!((a.weight_usd_e6.0, a.value_usd_e6.0, a.death_score), (50_000_000, 50_000_000, 91));
+    let b = a.plot.unwrap();
+    assert_eq!((b.baseline_mcap_usd.0, b.peak_daily_volume_usd.0, b.weight_cap_usd_e6.0), (40_000, 900_000, 1_000_000_000));
+}
+
+#[test]
+fn stale_appraisals_do_not_count() {
+    let (mut c, _) = quorum_plot(2);
+    appraise_as(&mut c, CORONERS[1], 3_000, 7, appraisal(40_000_000, true));
+    let (args, path) = burial(7, 50_000_000);
+    ctx(CORONERS[0], 3_601);
+    assert!(matches!(c.bury(args.clone()), PromiseOrValue::Value(None)));
+    appraise_as(&mut c, CORONERS[1], 3_650, 7, appraisal(40_000_000, true));
+    ctx(CORONERS[0], 3_660);
+    assert!(matches!(c.bury(args), PromiseOrValue::Promise(_)));
+    assert!(c.get_pending(path).is_some());
+}
+
+#[test]
+fn a_new_plot_counts_only_appraisals_with_a_baseline() {
+    let (mut c, _) = quorum_plot(2);
+    appraise_as(&mut c, CORONERS[1], 3_000, 7, appraisal(40_000_000, false));
+    let (args, path) = burial(7, 50_000_000);
+    ctx(CORONERS[0], 3_010);
+    assert!(matches!(c.bury(args), PromiseOrValue::Value(None)));
+    assert_eq!(c.get_appraisals(path).len(), 2, "listed, but the one without a baseline does not count");
+}
+
+#[test]
+fn a_burial_into_an_open_plot_needs_no_baseline() {
+    let (mut c, _) = quorum_plot(2);
+    ctx(CORONERS[1], 3_000);
+    c.appraise(Chain::SolDevnet, MINT_DEAD.into(), SOL_OWNER_B.into(), 9, appraisal(40_000_000, false));
+    let args = pending(MINT_DEAD, SOL_OWNER_B, 9, 1_000, 50_000_000, false).args;
+    ctx(CORONERS[0], 3_010);
+    assert!(matches!(c.bury(args), PromiseOrValue::Promise(_)));
+    let a = c.get_pending(grave_path(Chain::SolDevnet, MINT_DEAD, SOL_OWNER_B, 9)).unwrap().args.appraisal;
+    assert_eq!(a.weight_usd_e6.0, 40_000_000);
+    assert!(a.plot.is_none());
+}
+
+#[test]
+#[should_panic(expected = "this grave address is already registered")]
+fn a_registered_burial_takes_no_more_appraisals() {
+    let mut c = contract();
+    let (args, _) = burial(7, 50_000_000);
+    ctx("coroner.testnet", 3_000);
+    c.bury(args);
+    appraise_as(&mut c, "coroner.testnet", 3_010, 7, appraisal(1, true));
+}
+
+#[test]
+#[should_panic(expected = "only a coroner can do this")]
+fn only_coroners_appraise() {
+    let mut c = contract();
+    appraise_as(&mut c, "random.testnet", 3_000, 7, appraisal(1, true));
+}
