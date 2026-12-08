@@ -13,11 +13,11 @@ export async function GET() {
           <span style={{ fontSize: 20, letterSpacing: 8, color: C.ember }}>A GRAVEYARD FOR DEAD MEMECOINS</span>
           <Wordmark />
         </div>
-        <div style={{ display: "flex", flexDirection: "column", marginTop: 36 }}>
-          <span style={{ fontFamily: "Cormorant", fontWeight: 600, fontSize: 104, lineHeight: 1, color: C.bone }}>{bury}.</span>
-          <span style={{ fontFamily: "Cormorant", fontWeight: 600, fontSize: 104, lineHeight: 1.05, color: C.emberBright }}>{keep}</span>
+        <div style={{ display: "flex", flexDirection: "column", marginTop: 28 }}>
+          <span style={{ fontFamily: "Cormorant", fontWeight: 600, fontSize: 92, lineHeight: 1, color: C.bone }}>{bury}.</span>
+          <span style={{ fontFamily: "Cormorant", fontWeight: 600, fontSize: 92, lineHeight: 1.05, color: C.emberBright }}>{keep}</span>
         </div>
-        <span style={{ fontSize: 30, color: C.bone2, marginTop: 26, maxWidth: 980 }}>
+        <span style={{ fontSize: 30, color: C.bone2, marginTop: 22, maxWidth: 980 }}>
           Bury a dead token on Solana or Base. If it ever truly comes back, 80% comes back to you.
         </span>
         <div style={{ display: "flex", marginTop: "auto" }}>
