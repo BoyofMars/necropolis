@@ -1,6 +1,6 @@
 # Evaluating Necropolis (for coding agents)
 
-Necropolis is a NEAR contract (`contract/`, Rust, near-sdk 5.30) and a Next.js 16 app (`web/`), live on NEAR testnet at https://necropolis-wine.vercel.app. This is the fast path for Claude Code, Codex and other reviewers. Everything here runs from a fresh clone **without keys** and **writes nothing to any chain**.
+Necropolis is a NEAR contract (`contract/`, Rust, near-sdk 5.30) and a Next.js 16 app (`web/`), live on NEAR testnet at https://necropolis.wtf. This is the fast path for Claude Code, Codex and other reviewers. Everything here runs from a fresh clone **without keys** and **writes nothing to any chain**.
 
 ## Five-minute check
 
@@ -44,7 +44,7 @@ The sandbox runs on Linux and macOS. The commands are in `integration/README.md`
 
 ## Try the product (a browser, no wallet)
 
-1. Open https://necropolis-wine.vercel.app → **Connect** → **Use a throwaway wallet** (a Solana devnet key kept in the browser; the relayer pays every fee).
+1. Open https://necropolis.wtf → **Connect** → **Use a throwaway wallet** (a Solana devnet key kept in the browser; the relayer pays every fee).
 2. `/bury` → **Claim test bags** (they show up within seconds) → pick a dead bag → **Review burial** → **Sign and bury**.
 3. Watch Solana finality and NEAR MPC verification; the grave is minted on NEAR testnet in about 20 s. Its page shows its keyless account `g<id>.necropolis.testnet` and its $BONES.
 4. `/crypt/<id>` opens only for the holder (signed message); `/verify` re-checks everything above live.
@@ -73,6 +73,7 @@ Test names worth reading (`contract/src/tests.rs`): `a_sale_in_the_middle_of_a_p
 
 ## Live
 
-- App: https://necropolis-wine.vercel.app (testnet). Judge desk: `/verify`.
+- App: https://necropolis.wtf (testnet). Judge desk: `/verify`.
 - Demo video: https://x.com/theboyofmars/status/2121242115124392330
 - Contract: `necropolis.testnet` (locked, 0 access keys). MPC signer: `v1.signer-prod.testnet`.
+- Since the hackathon: a v2 contract on the `v2` branch (more markets read by NEAR MPC, a coroner quorum), not deployed yet. This file and `/verify` cover the judged build. See the README's [Since the hackathon](README.md#since-the-hackathon).
