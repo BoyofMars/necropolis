@@ -71,7 +71,7 @@ const FAQ: [string, React.ReactNode][] = [
   ],
   [
     "Who are the coroners?",
-    "Off-chain reporters of the numbers NEAR can't read yet, like volume and trader counts. The live contract has one. A v2 contract with three registered coroners, two of whom must agree before anything moves, was deployed to NEAR testnet on 9 December 2026; this app doesn't use it yet.",
+    "Off-chain reporters of the numbers NEAR can't read yet, like volume and trader counts. The live contract has one. A v2 contract on NEAR testnet has four, three of whom must agree before anything moves; this app doesn't use it yet.",
   ],
   ["Is this on mainnet?", "Not yet. Mainnet chains are coded but closed until an audit, and mainnet would be a fresh deployment."],
 ];
