@@ -192,7 +192,7 @@ export default function How() {
                 ["Coroner (Sexton)", "Appraise burials (value, weight); report vital signs", "Move tokens; fabricate a deposit; decide resurrection (the contract does)"],
                 ["Relayer (Sexton)", "Pay fees; broadcast signed transactions anyone could broadcast", "Redirect a payout: destination accounts are derived on-chain"],
                 ["Owner (you)", "Transfer the grave, set an epitaph or payout address with a wallet signature", "Withdraw before the plot rises"],
-                ["Contract owner key", "Add/remove coroners; set NFT base URI", "Change a plot's frozen terms or touch buried tokens"],
+                ["Contract owner key", "Nothing. There is none: the last access key was deleted on 11 November 2026", "Deploy new code, add or remove coroners, or change any setting, ever"],
               ].map(([a, c, n]) => (
                 <tr key={a} className="ledger-row align-top">
                   <td className="px-4 py-3 text-bone">{a}</td>
