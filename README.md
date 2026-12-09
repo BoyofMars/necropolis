@@ -20,7 +20,7 @@ Built at **NEAR HACKATHON** (November 2026) for **Memecoins With Mechanics**, **
 | **Token** | **$BONES**, NEP-141 on `necropolis.testnet` (`ft_metadata`, `ft_balance_of`, `ft_transfer`, `ft_transfer_call`). Rules: `get_bones_rules`, log: `get_bones_log` |
 | **NFT** | Graves, NEP-171/177 on `necropolis.testnet`. Grave *N* controls `gN.necropolis.testnet`, a NEAR account with no access keys |
 | **Judge desk** | [`/verify`](https://necropolis.wtf/verify) or `cd web && npm run verify`: every live claim in this README, re-checked from public RPCs (**11/11 hold**) |
-| **Tests** | 58 contract (`cargo test --lib`) · 3 sandbox ([`integration/`](integration): the compiled contract runs the full ritual through real cross-contract promises) · 36 unit in 8 files (`npm test`) · 9 Playwright smoke (desktop + mobile) · typecheck and lint clean · [CI](.github/workflows/ci.yml) on every push |
+| **Tests** | 58 contract (`cargo test --lib`) · 3 sandbox ([`integration/`](integration): the compiled contract runs the full ritual through real cross-contract promises) · 39 unit in 9 files (`npm test`) · 9 Playwright smoke (desktop + mobile) · typecheck and lint clean · [CI](.github/workflows/ci.yml) on every push |
 | **For AI reviewers** | [Five-minute evaluation](#for-ai-reviewers) below, and [`AGENTS.md`](AGENTS.md) |
 | **Since the hackathon** | A v2 contract on the [`v2`](https://github.com/BoyofMars/necropolis/tree/v2) branch: NEAR MPC reads pump.fun, PumpSwap and Raydium AMM v4 markets, and coroners report as a quorum. Deployed to NEAR testnet on 9 December 2026 as `necropolis-v2.testnet`; the app still runs v1, and a review found the quorum needs fixes before it survives a dishonest coroner. The judged build is the [`hackathon-submission`](https://github.com/BoyofMars/necropolis/tree/hackathon-submission) tag and the locked contract above. [Details](#since-the-hackathon) |
 
@@ -28,7 +28,7 @@ Built at **NEAR HACKATHON** (November 2026) for **Memecoins With Mechanics**, **
 
 1. [Try it in five minutes](#try-it-in-five-minutes)
 2. [For AI reviewers](#for-ai-reviewers)
-3. [The problem](#the-problem) · [How it works](#how-it-works) · [Why NEAR](#why-near-and-why-it-couldnt-be-built-elsewhere-the-same-way)
+3. [The problem](#the-problem) · [How it works](#how-it-works) · [Why NEAR](#why-near-and-why-it-couldnt-be-built-elsewhere-the-same-way) · [Your keys, your graves](#your-keys-your-graves)
 4. [$BONES](#bones-a-token-whose-supply-follows-the-dead) · [Graves are accounts](#graves-are-accounts) · [Who verifies the deposit?](#who-verifies-the-deposit)
 5. [Proof it works: live runs on testnet](#proof-it-works-live-runs-on-testnet)
 6. Design: [death classification](#death-classification-model-dm-10) · [the rite](#resurrection-rule-the-rite) · [economics](#economics)
@@ -57,7 +57,7 @@ Claude Code and Codex screen this project first. Everything below runs from a fr
 | # | Run | Expect | Needs |
 |---|---|---|---|
 | 1 | `cd contract && cargo test --lib` | `test result: ok. 58 passed` | Rust ≥ 1.95 |
-| 2 | `cd web && npm ci --legacy-peer-deps && npm test` | `Tests 36 passed (36)`, 8 files | Node ≥ 20.9 |
+| 2 | `cd web && npm ci --legacy-peer-deps && npm test` | `Tests 39 passed (39)`, 9 files | Node ≥ 20.9 |
 | 3 | `npm run typecheck && npm run lint` | both clean | |
 | 4 | `npm run verify` | `11/11 claims hold`, each with how it was checked | network (public RPCs only) |
 | 5 | `npm run build` (after `cp .env.example .env.local`) | a production build; the app runs read-only without keys | |
@@ -127,6 +127,22 @@ flowchart LR
 | **NEP-297 events** | Every burial, observation, rising and payout is a public log line. |
 
 **No bridge, anywhere.** Tokens never leave their chain and nothing is wrapped. NEAR is the coordination and verification layer, and it is essential: without Chain Signatures nobody could hold the vaults without trusting a custodian, and without foreign-chain verification the burials couldn't be proven.
+
+## Your keys, your graves
+
+What a user owns, and what nobody else can do with it. Each claim says where to check it. The same list is on the [home page](https://necropolis.wtf/#ownership).
+
+| Claim | Why it holds | Check it |
+|---|---|---|
+| **No sign-up** | No email, no password, no account with us. Your Solana or EVM key is your NEAR identity, as an implicit account. Owner actions are messages you sign in Phantom or MetaMask, checked on-chain with `ed25519_verify` / `ecrecover`. No NEAR wallet or NEAR tokens needed. | [`/bury`](https://necropolis.wtf/bury) → Connect → *Use a throwaway wallet* |
+| **No custodian, no bridge** | Buried coins stay on their own chain, at an address derived from `necropolis.testnet` through Chain Signatures. No company key, no multisig, nothing wrapped. Only the contract can ask the MPC network to sign for it. | [`/proof`](https://necropolis.wtf/proof) re-derives grave addresses in your browser |
+| **Graves have no keys** | Grave *N* controls `gN.necropolis.testnet`, an account with no access keys. Its $BONES and unclaimed earnings live there. | [`/verify`](https://necropolis.wtf/verify) counts every grave's keys: 0 |
+| **Nobody can change the rules** | The contract has no access keys ([DeleteKey tx](https://testnet.nearblocks.io/txns/BGqCS9F98vw8BzBfBxdy2asoB4Bpt6TSzmiBF9QdBkUB)), and `get_bones_rules` returns `setters: []`. No upgrades, no pause, no fee switch. | `/verify` checks the contract's key count live |
+| **Payouts can't be redirected** | The contract builds each payout transaction itself and the MPC network signs it. The relayer pays fees and broadcasts; it can't change who is paid or how much. | [Security model](#security-model) |
+| **Selling hands over everything** | Transfer the grave NFT and its claim, its $BONES and its unclaimed earnings go with it. In a sale in the middle of a payout, the seller's attempts to exhume, redirect, claim and re-sell were all refused. | [The run](#a-grave-sold-in-the-middle-of-a-payout), and the refusals on `/verify` |
+| **Cash out anywhere** | A rising pays the owner in the coin itself. For a coin listed on NEAR Intents, its token page quotes a swap to USDC on Solana, Base, NEAR or Arbitrum. The quote is a dry run: Necropolis never takes custody of a payout to swap it. | [`/token/sol/ukHH…J82`](https://necropolis.wtf/token/sol/ukHH6c7mMyiWCf1b9pnWe25TSpkDDt3H5pQZgZ74J82#cash-out) ($BOME) |
+
+**The limit:** there is no early exit. Buried coins stay in the grave until their plot rises, and nobody can take them out sooner, the owner included.
 
 ## $BONES: a token whose supply follows the dead
 
@@ -390,6 +406,7 @@ The judged submission doesn't change: it is the [`hackathon-submission`](https:/
 - **What the quorum doesn't do yet.** It's deployed with three coroners, two required. A review on 9 December found that this isn't enough. With two reports, one dishonest coroner sets every field. Surviving one liar both ways takes four coroners with three required. The coroner that completes a quorum also chooses alone which market a plot binds to and which timestamp the reading gets. The fixes, and the fourth coroner, are being built on `v2`. Until then, treat the quorum as built but not yet trustless.
 - **The relayer and app speak v2,** finding a token's pump.fun market on their own, while staying compatible with the locked v1 contract ([#36](https://github.com/BoyofMars/necropolis/pull/36)).
 - **A domain:** https://necropolis.wtf.
+- **For users:** a [guide](https://necropolis.wtf/guide), [what you own and how to check it](#your-keys-your-graves), and NEAR Intents cash-out quotes on token pages. These are app changes on `main`; the contract they run against is still the locked v1.
 
 Next: fix what the review found, run four coroners with three required, then lock v2 the way v1 is locked (the deploy script is in [#37](https://github.com/BoyofMars/necropolis/pull/37)).
 
@@ -400,7 +417,7 @@ None of this is live. It's where the mechanism leads, and the parts it would reu
 - **Mainnet, after an audit.** A fresh, audited deployment that buries real Solana and Base memecoins, with the same lock from day one.
 - **Every chain NEAR can sign for.** Vaults are addresses derived through Chain Signatures and payouts are transactions the contract builds, so any chain whose transfers the contract can build and the MPC network can read is a candidate: more EVM L2s first.
 - **No trusted coroner at all.** Several independent coroners with an on-chain quorum (built on `v2`, above), and more of the market read by NEAR MPC directly (swap logs for volume and traders), until every number the rite uses is verified rather than reported.
-- **Payouts in any asset.** Claim a share in the risen coin or route it through NEAR Intents into a stablecoin, in one step.
+- **Payouts in any asset.** The quote is already live: token pages price a NEAR Intents swap from a listed coin to USDC on four chains. The swap itself isn't. Next is doing it inside the claim, so a rising can pay out in a stablecoin in one step.
 - **$BONES as an index of the dead.** One token whose supply tracks every dead coin in the ground and pays out whenever any of them comes back. It already behaves this way on testnet; on mainnet it's a new kind of asset.
 - **Graves as tradeable claims.** Every grave is a standard NEP-171 NFT that carries its own account, so it can be listed on any NEAR NFT market, gifted, or used elsewhere as collateral, and its earnings go with it.
 - **Where dead bags already are.** A "bury" button in wallets' spam and hidden-token lists, and launchpads that offer burial for tokens that never graduate.

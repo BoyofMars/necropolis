@@ -11,6 +11,46 @@ const TICKERS =
   "HAWK LIBRA MELANIA MICHI SNAP BALD NORMIE FUMBLE HOPIUM COPIUM NGMI WENLAMBO RUGGED DEVSOLD CTO MOONRAT GIGACHAD2 PEPE3 SAFEMOON2 LUNA3 FROGE CATWIFHAT DOGEKILLER ELONCUM TRUMPGPT AIRUG HONK BONKERS SLOTH WAGMI2 SOLAPE BASEDOG FARTDAO GOBLIN NPC420 COPE SEND RIP FOMO EXIT LAMBO LADDER CHAD WOJAK BOBO PUMP DUMP LOL UPONLY NEXT1000X FUD CEO2 TATE2 MOGGED SIGMA SKIBIDI RIZZ OHIO GYATT TOAD BLOCKY STONK ZOOM"
     .split(" ");
 
+/** User ownership, claim by claim, each with the place to check it. */
+const OWNERSHIP = [
+  {
+    t: "Your wallet is the account",
+    d: "No email, no password, nothing to sign up for. Your Phantom or MetaMask key is your NEAR identity, as an implicit account, and every owner action is a message you sign that the contract checks itself. You never need a NEAR wallet or NEAR tokens.",
+    check: "Try it with a throwaway wallet",
+    href: "/bury",
+  },
+  {
+    t: "No custodian, no bridge",
+    d: "Buried coins never leave their chain. They sit at a grave address derived from the contract through NEAR Chain Signatures: no company key, no multisig, nothing wrapped. Only the contract can ask NEAR's MPC network to sign for it.",
+    check: "Re-derive a grave address yourself",
+    href: "/proof",
+  },
+  {
+    t: "Graves have no keys",
+    d: "Each grave NFT controls its own NEAR account, gN.necropolis.testnet, which has no access keys at all. Its $BONES and unclaimed earnings live there, and only the grave's holder can move them.",
+    check: "Count the keys: zero",
+    href: "/verify",
+  },
+  {
+    t: "Nobody can change the rules",
+    d: "The contract's last access key was deleted on 11 November 2026. No upgrades, no pause, no fee switch: get_bones_rules lists the methods that can change a parameter, and the list is empty.",
+    check: "The DeleteKey transaction",
+    href: "https://testnet.nearblocks.io/txns/BGqCS9F98vw8BzBfBxdy2asoB4Bpt6TSzmiBF9QdBkUB",
+  },
+  {
+    t: "Payouts can't be redirected",
+    d: "When a plot rises, the contract builds each payout itself and NEAR's MPC network signs it. Our relayer pays the fees and broadcasts, but it can't change who gets paid or how much.",
+    check: "Who can do what",
+    href: "/how#security",
+  },
+  {
+    t: "Selling hands over everything",
+    d: "Transfer a grave and its claim, its $BONES and its unclaimed earnings go to the buyer. When we sold one in the middle of a payout, every attempt by the seller to exhume, redirect or claim was refused on-chain.",
+    check: "The refusals, with transactions",
+    href: "/verify",
+  },
+];
+
 export default function Landing() {
   return (
     <div>
@@ -298,6 +338,47 @@ export default function Landing() {
               </div>
             ))}
           </div>
+        </div>
+      </section>
+
+      {/* OWNERSHIP */}
+      <section id="ownership" className="scroll-mt-20 border-t border-line">
+        <div className="mx-auto max-w-[1200px] px-4 py-20 sm:px-6 sm:py-28">
+          <Reveal>
+            <p className="eyebrow">VII · Your keys, your graves</p>
+            <h2 className="mt-4 max-w-3xl font-display text-4xl leading-tight text-bone sm:text-5xl">
+              No custodian, no admin key, no sign-up.
+            </h2>
+            <p className="mt-5 max-w-2xl text-bone-2">
+              Your coins sit at an address only the contract can sign for, the contract has no keys left, and your wallet is your
+              account. None of it asks for trust: each card links to where you can check it.
+            </p>
+          </Reveal>
+          <div className="mt-12 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {OWNERSHIP.map((o, i) => (
+              <Reveal key={o.t} delay={(i % 3) * 0.06}>
+                <div className="flex h-full flex-col rounded-[18px] border border-line bg-loam-1 p-6">
+                  <h3 className="font-display text-2xl text-bone">{o.t}</h3>
+                  <p className="mt-3 flex-1 text-sm leading-relaxed text-bone-2">{o.d}</p>
+                  {o.href.startsWith("http") ? (
+                    <a href={o.href} target="_blank" rel="noreferrer" className="mt-5 text-sm text-ember hover:underline">
+                      {o.check} ↗
+                    </a>
+                  ) : (
+                    <Link href={o.href} className="mt-5 text-sm text-ember hover:underline">
+                      {o.check} →
+                    </Link>
+                  )}
+                </div>
+              </Reveal>
+            ))}
+          </div>
+          <Reveal>
+            <p className="mt-8 max-w-3xl text-sm leading-relaxed text-bone-3">
+              <span className="text-bone-2">What ownership doesn&rsquo;t include: an early exit.</span> Buried coins stay in the grave until
+              their plot rises, and nobody can take them out sooner, you included. That&rsquo;s what makes the claim worth holding.
+            </p>
+          </Reveal>
         </div>
       </section>
 
