@@ -70,7 +70,8 @@ async function bury(u: Keypair): Promise<number> {
     log("faucet:", (e as Error).message);
   }
   const scan = await call<{ entries: { address: string; symbol: string; amountRaw: string; diagnosis: { condition: string; deathScore?: number } }[] }>(
-    `/api/scan?chain=sol-devnet&address=${owner}`,
+    "/api/scan",
+    { chain: "sol-devnet", address: owner },
   );
   log("scan:", scan.entries.map((e) => `${e.symbol}=${e.diagnosis.condition}(${e.diagnosis.deathScore})`).join(" "));
   const bag = scan.entries.find((e) => e.symbol === SYMBOL);

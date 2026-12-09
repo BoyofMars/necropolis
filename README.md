@@ -6,46 +6,49 @@
 
 > You give up 20% of a lottery ticket you'd forgotten about. You get a share of every other ticket in the ground.
 
-Built at **NEAR HACKATHON** (November 2026) for **Memecoins With Mechanics**, **NFTs That Do Something** and **Open Innovation**. Live on NEAR testnet, with a locked contract.
+Built at **NEAR HACKATHON** (November 2026) for **Memecoins With Mechanics**, **NFTs That Do Something** and **Open Innovation**. **1st place, Memecoins With Mechanics** ([winners, announced 4 December 2026](https://x.com/ilblackdragon/status/2128944680113144094)). Live on NEAR testnet, with a locked contract.
 
 *Not affiliated with necropolis.fund, an unrelated Robinhood Chain project that funds bonding-curve graduations. This Necropolis buries Solana and Base tokens and verifies them on NEAR.*
 
 | | |
 |---|---|
-| **Live app** | **https://necropolis-wine.vercel.app** (testnet). Try it with no wallet: Connect → *Use a throwaway wallet* |
+| **Live app** | **https://necropolis.wtf** (testnet; also at https://necropolis-wine.vercel.app). Try it with no wallet: Connect → *Use a throwaway wallet* |
 | **Demo video** | **[110-second demo on X](https://x.com/theboyofmars/status/2121242115124392330)**: a real burial on production, then why NEAR. Made in code: [`video/`](video) |
 | **Contract** | [`necropolis.testnet`](https://testnet.nearblocks.io/address/necropolis.testnet) (NEAR testnet). **Locked:** the account has no access keys ([DeleteKey tx](https://testnet.nearblocks.io/txns/BGqCS9F98vw8BzBfBxdy2asoB4Bpt6TSzmiBF9QdBkUB)), so nobody, us included, can change its code or its settings |
 | **MPC signer** | [`v1.signer-prod.testnet`](https://testnet.nearblocks.io/address/v1.signer-prod.testnet) (Chain Signatures + foreign-chain verification) |
-| **Origin chains** | Solana devnet, Base Sepolia (mainnet chains are coded but closed until an audit) |
+| **Origin chains** | Solana devnet. Base is built and tested against a live MPC attestation, but no Base burial has run on testnet ([why](#honest-limits)). Mainnet chains are coded but closed until an audit |
 | **Token** | **$BONES**, NEP-141 on `necropolis.testnet` (`ft_metadata`, `ft_balance_of`, `ft_transfer`, `ft_transfer_call`). Rules: `get_bones_rules`, log: `get_bones_log` |
 | **NFT** | Graves, NEP-171/177 on `necropolis.testnet`. Grave *N* controls `gN.necropolis.testnet`, a NEAR account with no access keys |
-| **Judge desk** | [`/verify`](https://necropolis-wine.vercel.app/verify) or `cd web && npm run verify`: every live claim in this README, re-checked from public RPCs (**11/11 hold**) |
-| **Tests** | 58 contract (`cargo test --lib`) · 3 sandbox ([`integration/`](integration): the compiled contract runs the full ritual through real cross-contract promises) · 36 unit in 8 files (`npm test`) · 9 Playwright smoke (desktop + mobile) · typecheck and lint clean · [CI](.github/workflows/ci.yml) on every push |
+| **Judge desk** | [`/verify`](https://necropolis.wtf/verify) or `cd web && npm run verify`: every live claim in this README, re-checked from public RPCs (**11/11 hold**) |
+| **Tests** | 58 contract (`cargo test --lib`) · 3 sandbox ([`integration/`](integration): the compiled contract runs the full ritual through real cross-contract promises) · 86 unit in 13 files (`npm test`) · 9 Playwright smoke (desktop + mobile) · typecheck and lint clean · [CI](.github/workflows/ci.yml) on every push |
 | **For AI reviewers** | [Five-minute evaluation](#for-ai-reviewers) below, and [`AGENTS.md`](AGENTS.md) |
+| **Since the hackathon** | A v2 contract on the [`v2`](https://github.com/BoyofMars/necropolis/tree/v2) branch: NEAR MPC reads pump.fun, PumpSwap and Raydium AMM v4 markets, and four coroners report as a quorum, three required. Running on NEAR testnet as `necropolis-v2.testnet` with all twelve findings of a 9 December review fixed. In the live test, a burial and a market read both went through under the quorum. It hasn't carried a plot all the way to a rising yet, it isn't locked, and the app still runs v1. The judged build is the [`hackathon-submission`](https://github.com/BoyofMars/necropolis/tree/hackathon-submission) tag and the locked contract above. [Details](#since-the-hackathon) |
 
 ## Contents
 
 1. [Try it in five minutes](#try-it-in-five-minutes)
 2. [For AI reviewers](#for-ai-reviewers)
-3. [The problem](#the-problem) · [How it works](#how-it-works) · [Why NEAR](#why-near-and-why-it-couldnt-be-built-elsewhere-the-same-way)
+3. [The problem](#the-problem) · [How it works](#how-it-works) · [Why NEAR](#why-near-and-why-it-couldnt-be-built-elsewhere-the-same-way) · [Your keys, your graves](#your-keys-your-graves) · [What Necropolis knows about you](#what-necropolis-knows-about-you)
 4. [$BONES](#bones-a-token-whose-supply-follows-the-dead) · [Graves are accounts](#graves-are-accounts) · [Who verifies the deposit?](#who-verifies-the-deposit)
 5. [Proof it works: live runs on testnet](#proof-it-works-live-runs-on-testnet)
 6. Design: [death classification](#death-classification-model-dm-10) · [the rite](#resurrection-rule-the-rite) · [economics](#economics)
 7. [Security model](#security-model) · [What is real and what is simulated](#what-is-real-and-what-is-simulated-testnet) · [Honest limits](#honest-limits)
-8. [Potential: where this goes](#potential-where-this-goes)
+8. [Since the hackathon](#since-the-hackathon) · [Potential: where this goes](#potential-where-this-goes)
 9. [Tracks and the brief map](#brief-map) · [Run locally](#run-locally) · [Repository](#repository) · [Status](#status) · [Disclosure](#disclosure)
 
 ## Try it in five minutes
 
-0. **Don't trust any of this. Check it.** [`/verify`](https://necropolis-wine.vercel.app/verify) re-derives every vault address, finds every deposit on its own chain, confirms every grave account has no keys, that $BONES supply equals minted minus burned and that the contract itself has no keys left, straight from NEAR, Solana and Base RPCs. `npm run verify` does the same in a terminal. Below it are the attacks we sent to the contract and the transactions in which it refused them.
-1. **Try it yourself, no wallet.** On the live app, **Connect → Use a throwaway wallet**, then [`/bury`](https://necropolis-wine.vercel.app/bury): claim test bags (they show up within seconds), bury one, and your grave (with its own account and BONES) is minted in about 20 seconds. Already on NEAR? Connect a NEAR wallet to hold graves and BONES in your account.
-2. **A rising judged by NEAR MPC, not by us.** Open [`/grave/3`](https://necropolis-wine.vercel.app/grave/3). $NGMI trades in a real Raydium pool on Solana devnet. NEAR's MPC network read the pool, both vaults and the mint in one request, and the contract computed liquidity and market cap itself. The plot rose on those numbers. The page shows the pool, the MPC payload hash and the transactions ([proof below](#a-rising-judged-on-numbers-near-mpc-read-from-solana)).
-3. **$BONES pays the graves that stay dead.** [`/grave/1`](https://necropolis-wine.vercel.app/grave/1) never rose, and has been paid by three other coins' risings: twice per grave, then through its owner's $BONES. Since $BONES, every rising pays BONES holders. When $LAZARUS rose, its burier's BONES burned and the tithe went 56.56 : 40 to two holders, one of whom only received BONES by transfer ([proof below](#bones-pays-whoever-held-it-at-the-rising)).
-4. **Who died in your wallet?** [`/scan`](https://necropolis-wine.vercel.app/scan): paste any Solana or Base wallet and every token gets a death score with its evidence. Then share the obituary.
+*New to it? The [guide](https://necropolis.wtf/guide) walks through every step: finding the dead in a wallet, burying, a rising, $BONES and selling a grave.*
+
+0. **Don't trust any of this. Check it.** [`/verify`](https://necropolis.wtf/verify) re-derives every vault address, finds every deposit on its own chain, confirms every grave account has no keys, that $BONES supply equals minted minus burned and that the contract itself has no keys left, straight from NEAR, Solana and Base RPCs. `npm run verify` does the same in a terminal. Below it are the attacks we sent to the contract and the transactions in which it refused them.
+1. **Try it yourself, no wallet.** On the live app, **Connect → Use a throwaway wallet**, then [`/bury`](https://necropolis.wtf/bury): claim test bags (they show up within seconds), bury one, and your grave (with its own account and BONES) is minted in about 20 seconds. Already on NEAR? Connect a NEAR wallet to hold graves and BONES in your account.
+2. **A rising judged by NEAR MPC, not by us.** Open [`/grave/3`](https://necropolis.wtf/grave/3). $NGMI trades in a real Raydium pool on Solana devnet. NEAR's MPC network read the pool, both vaults and the mint in one request, and the contract computed liquidity and market cap itself. The plot rose on those numbers. The page shows the pool, the MPC payload hash and the transactions ([proof below](#a-rising-judged-on-numbers-near-mpc-read-from-solana)).
+3. **$BONES pays the graves that stay dead.** [`/grave/1`](https://necropolis.wtf/grave/1) never rose, and has been paid by three other coins' risings: twice per grave, then through its owner's $BONES. Since $BONES, every rising pays BONES holders. When $LAZARUS rose, its burier's BONES burned and the tithe went 56.56 : 40 to two holders, one of whom only received BONES by transfer ([proof below](#bones-pays-whoever-held-it-at-the-rising)).
+4. **Who died in your wallet?** [`/scan`](https://necropolis.wtf/scan): paste any Solana or Base wallet and every token gets a death score with its evidence. Then share the obituary.
 5. **A grave sold in the middle of a payout.** Grave 5 (below) held BONES when $PHOENIX rose, then was sold before anyone claimed. The claim paid the buyer. The seller's attempts to exhume, redirect, claim or re-sell were refused by the contract, and the seller's wallet can no longer open the grave's [crypt](#graves-are-accounts). See [the run](#a-grave-sold-in-the-middle-of-a-payout).
-6. **$BONES, in the open.** [`/bones`](https://necropolis-wine.vercel.app/bones): the rules as the contract states them, the parameters (and the empty list of methods that can change them), and every mint and burn.
+6. **$BONES, in the open.** [`/bones`](https://necropolis.wtf/bones): the rules as the contract states them, the parameters (and the empty list of methods that can change them), and every mint and burn.
 7. **Watch the demo, then see how it was made.** The [110-second demo on X](https://x.com/theboyofmars/status/2121242115124392330) is code too: [`video/`](video) builds it from real production footage (a live burial, minted as grave 9 in 18 s), React scenes rendered frame by frame, and a soundtrack synthesised in TypeScript. No stock footage, no mock-ups.
-8. **More to open:** [`/token/base/0x47b4…45bD`](https://necropolis-wine.vercel.app/token/base/0x47b464eDB8Dc9BC67b5CD4C9310BB87b773845bD) is the full autopsy of a real dead Base memecoin ($NORMIE); [`/discover`](https://necropolis-wine.vercel.app/discover) is a register of 36 famous crashed coins, only 4 pronounced dead; [`/how#simulation`](https://necropolis-wine.vercel.app/how#simulation) runs the 60-day simulation; [`/proof`](https://necropolis-wine.vercel.app/proof) re-derives grave addresses in your browser against the MPC network.
+8. **More to open:** [`/token/base/0x47b4…45bD`](https://necropolis.wtf/token/base/0x47b464eDB8Dc9BC67b5CD4C9310BB87b773845bD) is the full autopsy of a real dead Base memecoin ($NORMIE); [`/discover`](https://necropolis.wtf/discover) is a register of 36 famous crashed coins, only 4 pronounced dead; [`/how#simulation`](https://necropolis.wtf/how#simulation) runs the 60-day simulation; [`/proof`](https://necropolis.wtf/proof) re-derives grave addresses in your browser against the MPC network.
 
 ## For AI reviewers
 
@@ -54,11 +57,11 @@ Claude Code and Codex screen this project first. Everything below runs from a fr
 | # | Run | Expect | Needs |
 |---|---|---|---|
 | 1 | `cd contract && cargo test --lib` | `test result: ok. 58 passed` | Rust ≥ 1.95 |
-| 2 | `cd web && npm ci --legacy-peer-deps && npm test` | `Tests 36 passed (36)`, 8 files | Node ≥ 20.9 |
+| 2 | `cd web && npm ci --legacy-peer-deps && npm test` | `Tests 86 passed (86)`, 13 files | Node ≥ 20.9 |
 | 3 | `npm run typecheck && npm run lint` | both clean | |
 | 4 | `npm run verify` | `11/11 claims hold`, each with how it was checked | network (public RPCs only) |
 | 5 | `npm run build` (after `cp .env.example .env.local`) | a production build; the app runs read-only without keys | |
-| 6 | Open https://necropolis-wine.vercel.app → Connect → *Use a throwaway wallet* → `/bury` | claim test bags, bury one, a grave minted on NEAR testnet in about 20 s | a browser |
+| 6 | Open https://necropolis.wtf → Connect → *Use a throwaway wallet* → `/bury` | claim test bags, bury one, a grave minted on NEAR testnet in about 20 s | a browser |
 
 All six were last run from a fresh clone on 2026-11-13 and pass; the first contract build takes about five minutes. CI runs 1–4 on every push ([workflow](.github/workflows/ci.yml)). It also runs three [sandbox tests](integration): the compiled contract in a local NEAR node, with a stand-in MPC signer. They take a burial through the real derive → verify → mint promise chain, then through the rite, the raise and the claim. One is a forged deposit, the other a sale in the middle of a payout. The sandbox runs on Linux and macOS. What can't be checked from a clone: a burial needs the relayer's keys, which aren't in the repo. Step 6 runs one on production for anyone, and the [live runs](#proof-it-works-live-runs-on-testnet) link every transaction.
 
@@ -125,6 +128,32 @@ flowchart LR
 
 **No bridge, anywhere.** Tokens never leave their chain and nothing is wrapped. NEAR is the coordination and verification layer, and it is essential: without Chain Signatures nobody could hold the vaults without trusting a custodian, and without foreign-chain verification the burials couldn't be proven.
 
+## Your keys, your graves
+
+What a user owns, and what nobody else can do with it. Each claim says where to check it. The same list is on the [home page](https://necropolis.wtf/#ownership).
+
+| Claim | Why it holds | Check it |
+|---|---|---|
+| **No sign-up** | No email, no password, no account with us. Your Solana or EVM key is your NEAR identity, as an implicit account. Owner actions are messages you sign in Phantom or MetaMask, checked on-chain with `ed25519_verify` / `ecrecover`. No NEAR wallet or NEAR tokens needed. | [`/bury`](https://necropolis.wtf/bury) → Connect → *Use a throwaway wallet* |
+| **No custodian, no bridge** | Buried coins stay on their own chain, at an address derived from `necropolis.testnet` through Chain Signatures. No company key, no multisig, nothing wrapped. Only the contract can ask the MPC network to sign for it. | [`/proof`](https://necropolis.wtf/proof) re-derives grave addresses in your browser |
+| **Graves have no keys** | Grave *N* controls `gN.necropolis.testnet`, an account with no access keys. Its $BONES and unclaimed earnings live there. | [`/verify`](https://necropolis.wtf/verify) counts every grave's keys: 0 |
+| **Nobody can change the rules** | The contract has no access keys ([DeleteKey tx](https://testnet.nearblocks.io/txns/BGqCS9F98vw8BzBfBxdy2asoB4Bpt6TSzmiBF9QdBkUB)), and `get_bones_rules` returns `setters: []`. No upgrades, no pause, no fee switch. | `/verify` checks the contract's key count live |
+| **Payouts can't be redirected** | The contract builds each payout transaction itself and the MPC network signs it. The relayer pays fees and broadcasts; it can't change who is paid or how much. | [Security model](#security-model) |
+| **Selling hands over everything** | Transfer the grave NFT and its claim, its $BONES and its unclaimed earnings go with it. In a sale in the middle of a payout, the seller's attempts to exhume, redirect, claim and re-sell were all refused. | [The run](#a-grave-sold-in-the-middle-of-a-payout), and the refusals on `/verify` |
+| **Cash out anywhere** | A rising pays the owner in the coin itself. For a coin listed on NEAR Intents, its token page quotes a swap to USDC on Solana, Base, NEAR or Arbitrum, and a holder can cash out for real: a live quote, checked in the browser against 1Click's signature, then one transfer from their own wallet. Necropolis never holds the coin. | [`/token/sol/ukHH…J82`](https://necropolis.wtf/token/sol/ukHH6c7mMyiWCf1b9pnWe25TSpkDDt3H5pQZgZ74J82#cash-out) ($BOME) |
+
+**The limit:** there is no early exit. Buried coins stay in the grave until their plot rises, and nobody can take them out sooner, the owner included.
+
+## What Necropolis knows about you
+
+Almost nothing, and nothing it keeps. The full list, with the files to check, is at [`/privacy`](https://necropolis.wtf/privacy).
+
+- **No account, no tracking, no database.** No email or password. No cookies, analytics, ad pixels or session recording: none is in [`web/package.json`](web/package.json). The server writes nothing to disk; its only logging is `console.error` for unexpected errors ([`respond.ts`](web/src/server/respond.ts)).
+- **Six things stay in your browser:** the theme, your preferences (watchlist, recent tokens, pasted wallets), a burial in progress, a cash-out being tracked, the throwaway wallet's key (made and used only in the browser), and which NEAR wallet you chose.
+- **The server sees what each action needs, briefly.** A scanned wallet address goes to a Solana RPC (or Blockscout for Base) from our server, not your browser, and its holdings stay in memory for under a minute. Token lookups go to DexScreener, GeckoTerminal, Jupiter, RugCheck and honeypot.is. NEAR Intents price quotes use placeholder addresses; a real cash-out sends 1Click your refund address and recipient, because it pays them. Vercel, the host, keeps its own request logs, which record URLs, so a scanned wallet never goes in one: the scan sends it in the request body, and `/scan` keeps it after the `#`, which browsers don't send. Obituary pages are the exception, made to be shared with the wallet in their path.
+- **Your browser talks to some services directly:** public RPCs (FastNEAR, Solana, and Base on `/verify`). Those see your IP address. Token logos don't: our server fetches them through `/api/logo` and serves them from our domain, so DexScreener's image CDN and IPFS gateways see our server instead of you ([`logo.ts`](web/src/server/logo.ts)). The Referrer-Policy keeps page paths, including any wallet address in them, from third parties.
+- **On-chain is public, by design.** A burial is a Solana transfer, and a grave is owned by a NEAR implicit account derived from your wallet key. Anyone can link a wallet to its graves, $BONES, epitaphs, candles and payouts. There is no private mode.
+
 ## $BONES: a token whose supply follows the dead
 
 | | |
@@ -133,7 +162,7 @@ flowchart LR
 | **Burn** | When a coin's plot rises, the BONES still inside its graves are burned. BONES already exhumed and sold stay out there. Supply shrinks as coins come back. |
 | **Pay** | Each rising's ossuary pool (the 20% tithe, less a tenth of it for upkeep) is split among BONES holders by their balance **at the moment of the rising**, read from on-chain checkpoints. BONES bought after a rising gets nothing from it, so burying junk after the fact can't skim a payout. Paid in the risen coin, signed out of the ossuary by NEAR MPC. |
 | **Move** | The holder can exhume BONES from the grave to their wallet (signed). From there they're an ordinary NEP-141: `ft_transfer` / `ft_transfer_call` (DEX-compatible) for NEAR accounts; Solana and EVM holders sign a message and the relayer pays gas. |
-| **Read** | `get_bones_rules()` returns every parameter and `setters: []`: **no method can change the mint rate, tithe, upkeep or death-score floor**, and with the contract locked no new code can add one. `get_bones_log()` lists every mint and burn with the supply after it, also emitted as NEP-141 `ft_mint` / `ft_burn` events. Both on [`/bones`](https://necropolis-wine.vercel.app/bones). |
+| **Read** | `get_bones_rules()` returns every parameter and `setters: []`: **no method can change the mint rate, tithe, upkeep or death-score floor**, and with the contract locked no new code can add one. `get_bones_log()` lists every mint and burn with the supply after it, also emitted as NEP-141 `ft_mint` / `ft_burn` events. Both on [`/bones`](https://necropolis.wtf/bones). |
 | **Code** | [`contract/src/bones.rs`](contract/src/bones.rs). State lives under its own storage keys, so the upgrade needed no migration. Risings before genesis keep their per-grave shares. |
 
 ## Graves are accounts
@@ -148,7 +177,7 @@ What the account holds, and so what a sale hands over:
 
 **How control passes on transfer.** `nft_transfer` (or a wallet-signed `transfer_grave`) changes one field, the grave's `owner_id`. Every action on the grave and its account checks that field *at the moment of the action*: named NEAR owners must be the caller; wallet owners must sign the canonical message with the key the owner id encodes, under a per-owner nonce. Claims for the grave's account pay `default_recipient(grave)`, which is computed from the current owner. The transfer also clears the old payout address.
 
-**What stops the old owner keeping access**, every way we could think of, each with its test and a live refusal on [`/verify`](https://necropolis-wine.vercel.app/verify):
+**What stops the old owner keeping access**, every way we could think of, each with its test and a live refusal on [`/verify`](https://necropolis.wtf/verify):
 
 | A seller tries to… | Why it fails | Test · live |
 |---|---|---|
@@ -251,7 +280,7 @@ The first rising under $BONES, end to end. Wallet A (grave 000001's owner) holds
 
 ### A grave sold in the middle of a payout
 
-The NFT brief's hard case, live. Three fresh wallets: a seller, a buyer, and a riser whose coin comes back. Every seller attack is sent **straight to the contract**, skipping our server's checks, the way a malicious relayer would. Run with `npx tsx --env-file=.env.local scripts/e2e-accounts.ts`; the refusals land in [`web/testnet-refused.json`](web/testnet-refused.json) and on [`/verify`](https://necropolis-wine.vercel.app/verify), which re-checks each one on an archival node.
+The NFT brief's hard case, live. Three fresh wallets: a seller, a buyer, and a riser whose coin comes back. Every seller attack is sent **straight to the contract**, skipping our server's checks, the way a malicious relayer would. Run with `npx tsx --env-file=.env.local scripts/e2e-accounts.ts`; the refusals land in [`web/testnet-refused.json`](web/testnet-refused.json) and on [`/verify`](https://necropolis.wtf/verify), which re-checks each one on an archival node.
 
 | Step | What happened | On-chain |
 |---|---|---|
@@ -266,7 +295,7 @@ The NFT brief's hard case, live. Three fresh wallets: a seller, a buyer, and a r
 | The claim | Triggered by anyone, for `g5`. The MPC network signs from the ossuary to the **buyer's** Solana key: buyer $PHOENIX 0 → **540,000**; seller unchanged | [NEAR tx](https://testnet.nearblocks.io/txns/5HyymoFy6YfJfShJmeY6QQiuTFeD6GQLEwAPrpw83TkL) · [Solana tx](https://solscan.io/tx/2DR1BZbr3CfTCNqmptenwtKrNkg3EwvBM1n19qsz41vpQ1W3mWy8GBDaZWhGkWxS9biVuHYKifnTQ8Xjiqe9cLk2?cluster=devnet) |
 | Afterwards | A second claim is refused (`already claimed`). The buyer exhumes 5 BONES with a signature; a replay of that signature is refused (`stale or reused signature nonce`) | [twice](https://testnet.nearblocks.io/txns/BV42wcV9uui3cqRGZigKL9La6Rquk38TeywhC2Vucq32) · [exhume](https://testnet.nearblocks.io/txns/EpNxN1aU9qBnqAT781QHKV5hYPbR3HW4QWnpB7Gjp155) · [replay](https://testnet.nearblocks.io/txns/2LggALyEdrT9eAzM2jak1WAQKRcLafLCVrFMaVTPvwzx) |
 
-Grave 5's on-chain history now reads: buried → BONES minted → changed hands → earned 540,000 $PHOENIX (paid to the buyer) → 5 BONES exhumed. See [`/grave/5`](https://necropolis-wine.vercel.app/grave/5).
+Grave 5's on-chain history now reads: buried → BONES minted → changed hands → earned 540,000 $PHOENIX (paid to the buyer) → 5 BONES exhumed. See [`/grave/5`](https://necropolis.wtf/grave/5).
 
 ## Death classification (model `dm-1.0`)
 
@@ -311,7 +340,7 @@ The first passing observation makes the plot **stirring**. It **rises** after 14
 - **Weight** is salvage value at burial: amount × 7-day average price. Each plot's total weight is capped at its real liquidity ($50–$25k). A grave with a death score under 60 is unmarked: it can rise, but carries no weight.
 - **Who pays whom:** owners of a risen plot pay 20% of their recovered tokens to everyone else in the cemetery. A single dead bag is a near-worthless lottery ticket; a grave is a share in every resurrection while it rests.
 - **What you give up:** there is no early exit, and if the coin never recovers it stays buried.
-- **60-day simulation:** `web/src/core/simulation.ts` models four futures (graveyard, rare revivals, memecoin summer, wash-trading attack) with the contract's exact payout split, and tracks $BONES through them: minted, burned, supply on day 60, and what one BONES held for all 60 days was paid. It's interactive on [`/how#simulation`](https://necropolis-wine.vercel.app/how#simulation); `simulation.test.ts` checks that the split is exactly 80/18/2, that supply only falls on a rising, and that a graveyard pays nothing.
+- **60-day simulation:** `web/src/core/simulation.ts` models four futures (graveyard, rare revivals, memecoin summer, wash-trading attack) with the contract's exact payout split, and tracks $BONES through them: minted, burned, supply on day 60, and what one BONES held for all 60 days was paid. It's interactive on [`/how#simulation`](https://necropolis.wtf/how#simulation); `simulation.test.ts` checks that the split is exactly 80/18/2, that supply only falls on a rising, and that a graveyard pays nothing.
 
 ## Security model
 
@@ -359,7 +388,7 @@ What's left on the coroner's word is volume and trader counts, which aren't acco
 | Real | Simulated |
 |---|---|
 | NEAR contract, MPC address derivation, MPC foreign-tx verification, MPC payout signatures | Market data for most **testnet test bags** (devnet tokens have no DEX market). Each has a labelled, deterministic life story |
-| Solana devnet / Base Sepolia transfers, grave NFTs, events | The testnet **Séance**: a coroner feeds simulated recovery vitals so the rite runs on compressed timers. The contract still applies every rule |
+| Solana devnet transfers, grave NFTs, events | The testnet **Séance**: a coroner feeds simulated recovery vitals so the rite runs on compressed timers. The contract still applies every rule |
 | **$NGMI's market**: a real Raydium CPMM pool on devnet against tUSDC. Its liquidity, price and market cap are read by NEAR MPC, and its revival is real buys and deposits | $NGMI's volume and trader counts during the séance. tUSDC is a devnet stablecoin priced at $1 |
 | Mainnet data for autopsies, the wallet scanner and the register (DexScreener, Jupiter, GeckoTerminal, RugCheck, honeypot.is) | — |
 
@@ -367,24 +396,43 @@ What's left on the coroner's word is volume and trader counts, which aren't acco
 
 What this is not yet, in one place. Each item is also stated where it applies.
 
-- **Testnet only.** Solana devnet, Base Sepolia and NEAR testnet. Mainnet chains are coded but closed; a mainnet launch would be a fresh, audited deployment, not this contract.
+- **Testnet only.** Solana devnet and NEAR testnet; the Base path is built but hasn't run on testnet (below). Mainnet chains are coded but closed; a mainnet launch would be a fresh, audited deployment, not this contract.
 - **The rite's timers are compressed on testnet:** a 6-minute window instead of 14 days, so a rising can be shown end to end. The thresholds are the same.
 - **Most testnet market data is simulated.** Devnet tokens have no real markets, so test bags have labelled, deterministic life stories, and the séance feeds recovery vitals. $NGMI's liquidity and market cap are real: a Raydium devnet pool read by NEAR MPC. Mainnet data drives `/scan`, the autopsies and the register. See [What is real and what is simulated](#what-is-real-and-what-is-simulated-testnet).
-- **The coroner is still trusted for some things:** appraising a burial's value, and volume and trader counts. NEAR MPC reads deposits, liquidity, price and market cap. The coroner can stall a rising or mis-appraise weight; it can't move tokens or mint a grave without a real deposit. The fix is several independent coroners with an on-chain quorum (see [Potential](#potential-where-this-goes)).
+- **The coroner is still trusted for some things:** appraising a burial's value, and volume and trader counts. NEAR MPC reads deposits, liquidity, price and market cap. The coroner can stall a rising or mis-appraise weight; it can't move tokens or mint a grave without a real deposit. The fix is several independent coroners with an on-chain quorum. The `v2` branch builds it: `necropolis-v2.testnet` runs four coroners with three required, after fixing what a review found. It isn't locked yet. In the live test, a burial and a market read both went through under the quorum, but no plot has risen on it yet ([Since the hackathon](#since-the-hackathon)).
 - **The contract is locked, which cuts both ways.** Nobody can change it, so no bug found from now on can be fixed here, the coroner list is frozen at `necropolis-sexton.testnet`, and upkeep can no longer be claimed by anyone.
-- **The Base path is built but not live on testnet:** the contract verifies Base deposits (ERC-20 `Transfer` logs read by MPC; `matches_live_mpc_base_sepolia_vector` replays a real attestation) and builds EIP-1559 payouts, but the relayer's Base Sepolia wallet has no ETH, so no Base test bags are deployed and no Base burial has run end to end. Solana and the throwaway wallet work.
+- **The Base path is built but not live on testnet:** the contract verifies Base deposits (ERC-20 `Transfer` logs read by MPC; `matches_live_mpc_base_sepolia_vector` replays a real attestation) and builds EIP-1559 payouts, but the relayer's Base Sepolia wallet has no ETH, so no Base test bags are deployed and no Base burial has run end to end. The testnet proof runs on Solana devnet, which works with the throwaway wallet.
 - **Known edge cases,** documented under [Sybil limits & failure cases](#sybil-limits--failure-cases): a Solana ossuary claim that's lost after landing needs a coroner attestation to re-sign; busy pools can need a retried MPC reading; graves dug before the accounts upgrade minted their BONES to the burier.
 - **The crypt is gated by our server's signature check;** the data inside it is public on-chain anyway.
 - **Built with AI:** Claude Code wrote the code under the owner's direction (see [Disclosure](#disclosure)).
 
+## Since the hackathon
+
+The judged submission doesn't change: it is the [`hackathon-submission`](https://github.com/BoyofMars/necropolis/tree/hackathon-submission) tag and the locked `necropolis.testnet`, and `/verify` still checks it (11/11). New work goes to the [`v2`](https://github.com/BoyofMars/necropolis/tree/v2) branch: a fresh contract for a new account, so it can't touch the locked one. Merged there with CI green, and deployed on 9 December 2026 to [`necropolis-v2.testnet`](https://testnet.nearblocks.io/address/necropolis-v2.testnet), which the app doesn't use yet. It isn't locked yet:
+
+- **Where memecoins actually trade.** NEAR MPC reads Raydium AMM v4 pools, PumpSwap pools and pump.fun bonding curves as well as Raydium CPMM. A SOL-quoted market is priced through Pyth's SOL/USD account, read by the MPC network in the same request. When a pump.fun curve graduates, the plot follows it to its PumpSwap migration pool, the only pool the contract accepts in its place. Tested against real mainnet accounts in [`contract/fixtures/mainnet`](https://github.com/BoyofMars/necropolis/tree/v2/contract/fixtures/mainnet) ([#32](https://github.com/BoyofMars/necropolis/pull/32), [#33](https://github.com/BoyofMars/necropolis/pull/33)).
+- **A coroner quorum.** Reported vitals count only when a quorum of coroners report the same moment. Field by field, the contract takes the median that is harder on a rising, and each report counts once ([#34](https://github.com/BoyofMars/necropolis/pull/34)).
+- **An appraisal quorum.** A burial's value, weight and death score come from the same quorum, combined the same way ([#35](https://github.com/BoyofMars/necropolis/pull/35)).
+- **Fixed after a review.** A review on 9 December found twelve holes. Among them: with three coroners and two required, one dishonest coroner set every field, and the coroner that completed a quorum chose alone which market a plot binds to and which timestamp a reading gets. Each finding got a test first, which failed for the reason the finding predicted, and then a fix ([#45](https://github.com/BoyofMars/necropolis/pull/45)). The contract now runs four coroners with three required ([tx](https://testnet.nearblocks.io/txns/38eZx1rb3aUkiDvpQHoF81cN1oVSQUxTVerbhS3FrDTX)), and reports count together only within 90 seconds. A runner lets the extra coroners report ([#43](https://github.com/BoyofMars/necropolis/pull/43)), and a script repeats the deployment ([#37](https://github.com/BoyofMars/necropolis/pull/37)).
+- **Proved live, in part.** Under the 3-of-4 quorum, a burial registered on v2, its decimals read from the mint by NEAR MPC ([tx](https://testnet.nearblocks.io/txns/7sNqwiAoyUQSDCnqjNuiRrwR4mstggDNfGqqW5ndu88T)), with all three coroners' appraisals combined. Then the quorum bound that plot to its market: three coroners agreed on one moment, NEAR MPC read the NGMI pool, and the plot began stirring with $118,987 of liquidity ([tx](https://testnet.nearblocks.io/txns/FDnEeiv6UWqEkgmxaAAroAUkdC95WYPyNqAD7iTPMj2j)). The first four tries timed out ([one of them](https://testnet.nearblocks.io/txns/BwcvTr1DsM5VyG5JfNZJzSWqhafce44uJQJtk4wcmRq9)); the contract kept the reports, as one of the fixes intends. The cause was in the app, not the contract: it tied each MPC read to the pool's newest transaction, a month old, and the MPC network doesn't answer reads tied to an old transaction. The same read tied to one finalized seconds earlier signed in 11 seconds, so the app now uses a transaction from the last minute ([#49](https://github.com/BoyofMars/necropolis/pull/49)). Not shown yet: a plot rising all the way on v2.
+- **The relayer and app speak v2,** finding a token's pump.fun market on their own, while staying compatible with the locked v1 contract ([#36](https://github.com/BoyofMars/necropolis/pull/36)).
+- **A domain:** https://necropolis.wtf.
+- **For users:** a [guide](https://necropolis.wtf/guide), [what you own and how to check it](#your-keys-your-graves), [what the app knows about you](#what-necropolis-knows-about-you), and NEAR Intents cash-out quotes on token pages. These are app changes on `main`; the contract they run against is still the locked v1.
+- **A NEAR AI second opinion,** on whenever the site has a NEAR AI Cloud key. On a token page, an AI coroner (GLM-5.3 Flash) reads the same evidence as the death model inside an Intel TDX enclave with confidential NVIDIA GPUs, and signs its answer there. The app checks that the signature covers the exact request and reply, that the signing key is the one the enclave attested with a fresh nonce, and that Intel signed the attestation, up to a pinned Intel root certificate. Your browser can re-run every check except the certificate chain, and download the proof. Not checked in-app: Intel's patch status for the platform, certificate revocation and the GPU evidence. It is an opinion only: no burial or rising depends on it.
+- **Token logos come from our domain.** Logo hosts used to see the IP address of everyone who opened a token page. Now the server fetches each logo and passes it on. It fetches https only, on the default port, and never from a private or internal address: every address a host name resolves to is checked when the connection opens, so a name can't switch to an internal address after the check, and each of up to three redirects is checked again. The bytes must be an image (the host's Content-Type isn't trusted), 2 MB at most, and other sites can't embed the proxy's images. Some IPFS gateways, ipfs.io among them, challenge any client that isn't a browser, so for IPFS logos the server asks other public gateways for the same content hash ([#50](https://github.com/BoyofMars/necropolis/pull/50)). An unused open `next/image` setting that would have resized any image on the web for anyone is gone too.
+- **Scanned wallets stay out of request logs.** The host's logs record URLs, and a scan used to put the wallet in two of them: `/api/scan?address=…` and the scan page's own `/scan?address=…`. The scan now sends the wallet in a POST body, and the scan page keeps it after the `#`, which browsers never send. Old links are moved there when they open ([#53](https://github.com/BoyofMars/necropolis/pull/53)).
+- **Cash out for real through NEAR Intents.** Token pages used to show only a dry-run quote. Now a holder of a listed coin can take a live one: 1Click issues a deposit address for that one swap, and the browser checks 1Click's ed25519 signature on the quote and that it pays the recipient they typed, refunds to their own wallet, and sends exactly the amount they chose, before the wallet is asked to sign. The wallet sends the coin itself; on Solana our server only relays the signed transfer, and only if it is one transfer to that deposit address. Then the page follows the swap until the USDC lands or the coin is refunded. Mainnet only, since 1Click lists no testnets.
+
+Next: carry a plot through a full rising on v2, then lock it the way v1 is locked, and move the app to it.
+
 ## Potential: where this goes
 
-None of this is built. It's where the mechanism leads, and the parts it would reuse already exist.
+None of this is live. It's where the mechanism leads, and the parts it would reuse already exist.
 
 - **Mainnet, after an audit.** A fresh, audited deployment that buries real Solana and Base memecoins, with the same lock from day one.
 - **Every chain NEAR can sign for.** Vaults are addresses derived through Chain Signatures and payouts are transactions the contract builds, so any chain whose transfers the contract can build and the MPC network can read is a candidate: more EVM L2s first.
-- **No trusted coroner at all.** Several independent coroners with an on-chain quorum, and more of the market read by NEAR MPC directly (swap logs for volume and traders), until every number the rite uses is verified rather than reported.
-- **Payouts in any asset.** Claim a share in the risen coin or route it through NEAR Intents into a stablecoin, in one step.
+- **No trusted coroner at all.** Several independent coroners with an on-chain quorum (built on `v2`, above), and more of the market read by NEAR MPC directly (swap logs for volume and traders), until every number the rite uses is verified rather than reported.
+- **Payouts in any asset.** The swap is live: a holder can cash a listed coin out to USDC on four chains from its token page, from their own wallet. What isn't: doing it inside the claim, so a rising pays out in a stablecoin in one step. `claim_share` already takes a one-time recipient, which can be a 1Click deposit address; `raise_grave` would need the same.
 - **$BONES as an index of the dead.** One token whose supply tracks every dead coin in the ground and pays out whenever any of them comes back. It already behaves this way on testnet; on mainnet it's a new kind of asset.
 - **Graves as tradeable claims.** Every grave is a standard NEP-171 NFT that carries its own account, so it can be listed on any NEAR NFT market, gifted, or used elsewhere as collateral, and its earnings go with it.
 - **Where dead bags already are.** A "bury" button in wallets' spam and hidden-token lists, and launchpads that offer burial for tokens that never graduate.
@@ -415,8 +463,8 @@ Why it fits each track, then every requirement in the three track briefs and whe
 | An NEP-141 token with the mechanic in the contract | $BONES in [`bones.rs`](contract/src/bones.rs): minted per dollar of dead weight, burned when its coin rises, paid by balance at every rising | Met |
 | Parameters readable, no admin key that can change them | `get_bones_rules()` returns every parameter and `setters: []`; no method changes them. The contract account has no access keys, so no one can deploy code that would ([Security model](#security-model)) | Met · `/verify` checks the contract has 0 keys |
 | Sybil limits documented | [Sybil limits & failure cases](#sybil-limits--failure-cases) | Met |
-| A page with a log of every mint and burn | [`/bones`](https://necropolis-wine.vercel.app/bones), from `get_bones_log()`; `/verify` checks supply = minted − burned | Met |
-| A 60-day simulation | [`/how#simulation`](https://necropolis-wine.vercel.app/how#simulation): four futures, with $BONES supply and payout per BONES | Met |
+| A page with a log of every mint and burn | [`/bones`](https://necropolis.wtf/bones), from `get_bones_log()`; `/verify` checks supply = minted − burned | Met |
+| A 60-day simulation | [`/how#simulation`](https://necropolis.wtf/how#simulation): four futures, with $BONES supply and payout per BONES | Met |
 
 **Open Innovation**
 
@@ -493,8 +541,8 @@ AGENTS.md   five-minute evaluation for coding agents
 - ✅ **Locked:** `necropolis.testnet` has no access keys, so its code, coroners and settings can't change ([DeleteKey tx](https://testnet.nearblocks.io/txns/BGqCS9F98vw8BzBfBxdy2asoB4Bpt6TSzmiBF9QdBkUB), [`lock-contract.ts`](web/scripts/lock-contract.ts)).
 - ✅ **$BONES in the open:** `/bones` with `get_bones_rules` (no setters) and `get_bones_log` (every mint and burn).
 - ✅ Tests: 58 contract (incl. three live MPC vectors, the $BONES economics and the sale-mid-payout cases), 3 sandbox (the compiled contract through the full ritual, forged deposits and a sale mid-payout, in CI), 36 unit, 9 Playwright smoke (desktop + mobile); typecheck and lint clean. All re-run from a fresh clone on 2026-11-13.
-- ⏳ Base Sepolia end-to-end run: waiting on Sepolia ETH for the Sexton, to deploy Base test bags and relay a burial. The code path is built, typechecked and tested against a live MPC attestation of a Base Sepolia transfer.
-- ✅ Hosted at https://necropolis-wine.vercel.app (Vercel). A second real burial ran against production: Grave Nº 000001 ($COPIUM) minted 20.7 s after signing ([NEAR tx](https://testnet.nearblocks.io/txns/8XY71n79EGuB3XkkdsNK19ijaE7X1DFc6aw4jCoPUv3s)). Grave NFTs resolve their live art via `base_uri` → `/api/grave/<id>/image.svg`.
+- ➖ Base Sepolia end-to-end run: not on testnet. The testnet proof runs on Solana devnet. The Base code path is built, typechecked and tested against a live MPC attestation of a Base Sepolia transfer.
+- ✅ Hosted at https://necropolis.wtf (Vercel), and still at https://necropolis-wine.vercel.app, where the locked contract's NFT `base_uri` points. A second real burial ran against production: Grave Nº 000001 ($COPIUM) minted 20.7 s after signing ([NEAR tx](https://testnet.nearblocks.io/txns/8XY71n79EGuB3XkkdsNK19ijaE7X1DFc6aw4jCoPUv3s)). Grave NFTs resolve their live art via `base_uri` → `/api/grave/<id>/image.svg`.
 - Mainnet is intentionally closed until the contract is audited.
 
 ## Disclosure

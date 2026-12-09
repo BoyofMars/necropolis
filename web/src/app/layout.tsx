@@ -38,8 +38,15 @@ export const metadata: Metadata = {
   title: { default: `${BRAND.name} — ${BRAND.tagline}`, template: `%s · ${BRAND.name}` },
   description: BRAND.description,
   applicationName: BRAND.name,
-  openGraph: { type: "website", siteName: BRAND.name, title: `${BRAND.name} — ${BRAND.tagline}`, description: BRAND.description },
-  twitter: { card: "summary_large_image", title: `${BRAND.name} — ${BRAND.tagline}`, description: BRAND.description },
+  openGraph: {
+    type: "website",
+    siteName: BRAND.name,
+    title: `${BRAND.name} — ${BRAND.tagline}`,
+    description: BRAND.description,
+    // pages with their own card (graves, tokens, obituaries) replace this
+    images: [{ url: "/api/og/site", width: 1200, height: 630, alt: `${BRAND.name}: ${BRAND.tagline}` }],
+  },
+  twitter: { card: "summary_large_image", title: `${BRAND.name} — ${BRAND.tagline}`, description: BRAND.description, images: ["/api/og/site"] },
   appleWebApp: { capable: true, title: BRAND.name, statusBarStyle: "black-translucent" },
   icons: { icon: "/icon.svg", apple: "/api/icon/180" },
 };

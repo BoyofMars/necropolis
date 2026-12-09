@@ -1,5 +1,6 @@
 /**
- * The Proving Grounds: test bags on Solana devnet and Base Sepolia.
+ * The Proving Grounds: test bags on Solana devnet. Base Sepolia bags are
+ * specified below but were never deployed, so TEST_BAGS leaves them out.
  *
  * Burials, MPC verification, grave NFTs and payouts on testnet are all real.
  * Only the *market* is simulated: devnet tokens have no DEX history, so each

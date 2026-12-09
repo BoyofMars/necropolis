@@ -39,7 +39,11 @@ export default function How() {
       <h1 className="mt-3 font-display text-5xl leading-tight text-bone sm:text-6xl">The whole mechanism, in plain words.</h1>
       <p className="mt-4 text-lg text-bone-2">
         {BRAND.name} turns a dead memecoin into a position. You bury it on its own chain, NEAR verifies the burial, and if the coin
-        objectively comes back you get most of it back, while every other grave shares the rest.
+        objectively comes back you get most of it back, while every other grave shares the rest. Just want to use it? Read the{" "}
+        <Link href="/guide" className="text-ember hover:underline">
+          guide
+        </Link>
+        .
       </p>
       <nav className="mt-8 flex flex-wrap gap-2 text-sm" aria-label="On this page">
         {[
@@ -188,7 +192,7 @@ export default function How() {
                 ["Coroner (Sexton)", "Appraise burials (value, weight); report vital signs", "Move tokens; fabricate a deposit; decide resurrection (the contract does)"],
                 ["Relayer (Sexton)", "Pay fees; broadcast signed transactions anyone could broadcast", "Redirect a payout: destination accounts are derived on-chain"],
                 ["Owner (you)", "Transfer the grave, set an epitaph or payout address with a wallet signature", "Withdraw before the plot rises"],
-                ["Contract owner key", "Add/remove coroners; set NFT base URI", "Change a plot's frozen terms or touch buried tokens"],
+                ["Contract owner key", "Nothing. There is none: the last access key was deleted on 11 November 2026", "Deploy new code, add or remove coroners, or change any setting, ever"],
               ].map(([a, c, n]) => (
                 <tr key={a} className="ledger-row align-top">
                   <td className="px-4 py-3 text-bone">{a}</td>
@@ -202,7 +206,7 @@ export default function How() {
         <p>
           The coroner is the main trust assumption. A dishonest coroner can make a plot rise early, which pays owners back early and
           sends tithe to the ossuary, or never let it rise; it can mis-appraise weights. It cannot steal buried tokens. Hardening path:
-          multiple independent coroners with on-chain quorum, and observations signed by the MPC network&rsquo;s foreign-chain reads where possible.
+          multiple independent coroners with an on-chain quorum, and observations signed by the MPC network&rsquo;s foreign-chain reads where possible. The quorum runs on NEAR testnet in a v2 contract, with four coroners and three required; this app doesn&rsquo;t use it yet.
         </p>
       </Section>
 

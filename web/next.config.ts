@@ -6,9 +6,6 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/api/og/**": ["./src/app/api/og/fonts/**"],
   },
-  images: {
-    remotePatterns: [{ protocol: "https", hostname: "**" }],
-  },
   turbopack: {
     rules: {
       "*.css": {
