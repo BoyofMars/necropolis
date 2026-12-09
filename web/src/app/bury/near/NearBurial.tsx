@@ -332,7 +332,7 @@ export function NearBurial() {
               </Panel>
             )
           ) : phase.k === "appraised" || phase.k === "sending" ? (
-            <Appraised p={phase.p} sending={phase.k === "sending"} onSend={() => send(phase.p)} onCancel={reset} />
+            <Appraised p={phase.p} sending={phase.k === "sending"} onSend={() => send(phase.p)} onCancel={reset} onBuried={(id) => finish(phase.p, id)} />
           ) : phase.k === "checking" ? (
             <Panel className="p-8">
               <h2 className="font-display text-3xl text-bone">Looking for your grave…</h2>
@@ -420,15 +420,41 @@ export function NearBurial() {
   );
 }
 
-function Appraised({ p, sending, onSend, onCancel }: { p: Pending; sending: boolean; onSend: () => void; onCancel: () => void }) {
+function Appraised({
+  p,
+  sending,
+  onSend,
+  onCancel,
+  onBuried,
+}: {
+  p: Pending;
+  sending: boolean;
+  onSend: () => void;
+  onCancel: () => void;
+  onBuried: (graveId: number) => void;
+}) {
   const { prep } = p;
   const status = useQuery({
     queryKey: ["near-burial", prep.path],
     queryFn: () => nearView<NearBurialStatusJson>("get_near_burial", { token: prep.token, sender: prep.sender, nonce: prep.nonce, amount: prep.amount }),
-    refetchInterval: (q) => (q.state.data && q.state.data.appraisals >= q.state.data.needed ? 15_000 : 4_000),
+    refetchInterval: (q) => (q.state.data?.registered ? false : q.state.data && q.state.data.appraisals >= q.state.data.needed ? 15_000 : 4_000),
     initialData: prep.status,
+    initialDataUpdatedAt: 0,
   });
   const s = status.data;
+  // Buried already (another tab or device, or a wallet redirect that lost the page): go to the grave.
+  useEffect(() => {
+    if (!s.registered) return;
+    let alive = true;
+    registry
+      .graveIdForPath(prep.path)
+      .then((id) => alive && id !== null && id !== undefined && onBuried(id))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.registered, prep.path]);
   const ready = s.appraisals >= s.needed && !!s.valid_until;
   const until = s.valid_until ? Number(s.valid_until) * 1000 : 0;
   const [now, setNow] = useState(() => Date.now());

@@ -33,7 +33,7 @@ export function Cemetery() {
   const stirring = (q.data?.plots ?? []).filter((p) => p.state.kind === "STIRRING");
   const risen = q.data?.events ?? [];
   const chainSplit = (q.data?.plots ?? []).reduce<Record<string, number>>((m, p) => {
-    const k = p.chain.startsWith("sol") ? "Solana" : "Base";
+    const k = p.chain === "near" ? "NEAR" : p.chain.startsWith("sol") ? "Solana" : "Base";
     m[k] = (m[k] ?? 0) + p.grave_count;
     return m;
   }, {});
@@ -61,7 +61,9 @@ export function Cemetery() {
           ["Risings", q.data?.stats.events],
           ["Value buried", q.data ? usd(Number(q.data.stats.total_value_buried_usd_e6) / 1e6, { precise: true }) : undefined],
           ["$BONES supply", q.data ? (Number(q.data.stats.bones_supply ?? 0) / 1e6).toLocaleString(undefined, { maximumFractionDigits: 2 }) : undefined],
-          ["Solana · Base", q.data ? `${chainSplit.Solana ?? 0} · ${chainSplit.Base ?? 0}` : undefined],
+          chainSplit.NEAR
+            ? ["Solana · Base · NEAR", q.data ? `${chainSplit.Solana ?? 0} · ${chainSplit.Base ?? 0} · ${chainSplit.NEAR}` : undefined]
+            : ["Solana · Base", q.data ? `${chainSplit.Solana ?? 0} · ${chainSplit.Base ?? 0}` : undefined],
         ].map(([k, v]) => (
           <div key={k as string} className="bg-loam-1 px-5 py-4">
             <dt className="eyebrow">{k}</dt>

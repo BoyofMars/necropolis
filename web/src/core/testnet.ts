@@ -1,5 +1,5 @@
 /**
- * The Proving Grounds: test bags on Solana devnet, and a NEP-141 coin on NEAR
+ * The Proving Grounds: test bags on Solana devnet, and NEP-141 coins on NEAR
  * testnet. Base Sepolia bags are specified below but were never deployed, so
  * TEST_BAGS leaves them out.
  *
@@ -155,6 +155,22 @@ const BAGS: TestBag[] = [
     athMcapUsd: 2_200_000,
     deathDay: 41,
     epitaphHint: "The first NEAR coin in the ground.",
+    faucetAmount: 0,
+  },
+  {
+    // The second NEAR test coin (same contract, its own name), buried from the app.
+    chain: "near",
+    address: "",
+    symbol: "GHOST",
+    name: "Necropolis Ghost Coin",
+    decimals: 18,
+    supply: 1_000_000,
+    pattern: "rug",
+    launchedDaysAgo: 120,
+    athDay: 3,
+    athMcapUsd: 900_000,
+    deathDay: 4,
+    epitaphHint: "Gone before the chart loaded.",
     faucetAmount: 0,
   },
   {
