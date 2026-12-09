@@ -28,7 +28,7 @@ Built at **NEAR HACKATHON** (November 2026) for **Memecoins With Mechanics**, **
 
 1. [Try it in five minutes](#try-it-in-five-minutes)
 2. [For AI reviewers](#for-ai-reviewers)
-3. [The problem](#the-problem) · [How it works](#how-it-works) · [Why NEAR](#why-near-and-why-it-couldnt-be-built-elsewhere-the-same-way) · [Your keys, your graves](#your-keys-your-graves)
+3. [The problem](#the-problem) · [How it works](#how-it-works) · [Why NEAR](#why-near-and-why-it-couldnt-be-built-elsewhere-the-same-way) · [Your keys, your graves](#your-keys-your-graves) · [What Necropolis knows about you](#what-necropolis-knows-about-you)
 4. [$BONES](#bones-a-token-whose-supply-follows-the-dead) · [Graves are accounts](#graves-are-accounts) · [Who verifies the deposit?](#who-verifies-the-deposit)
 5. [Proof it works: live runs on testnet](#proof-it-works-live-runs-on-testnet)
 6. Design: [death classification](#death-classification-model-dm-10) · [the rite](#resurrection-rule-the-rite) · [economics](#economics)
@@ -143,6 +143,16 @@ What a user owns, and what nobody else can do with it. Each claim says where to 
 | **Cash out anywhere** | A rising pays the owner in the coin itself. For a coin listed on NEAR Intents, its token page quotes a swap to USDC on Solana, Base, NEAR or Arbitrum. The quote is a dry run: Necropolis never takes custody of a payout to swap it. | [`/token/sol/ukHH…J82`](https://necropolis.wtf/token/sol/ukHH6c7mMyiWCf1b9pnWe25TSpkDDt3H5pQZgZ74J82#cash-out) ($BOME) |
 
 **The limit:** there is no early exit. Buried coins stay in the grave until their plot rises, and nobody can take them out sooner, the owner included.
+
+## What Necropolis knows about you
+
+Almost nothing, and nothing it keeps. The full list, with the files to check, is at [`/privacy`](https://necropolis.wtf/privacy).
+
+- **No account, no tracking, no database.** No email or password. No cookies, analytics, ad pixels or session recording: none is in [`web/package.json`](web/package.json). The server writes nothing to disk; its only logging is `console.error` for unexpected errors ([`respond.ts`](web/src/server/respond.ts)).
+- **Five things stay in your browser:** the theme, your preferences (watchlist, recent tokens, pasted wallets), a burial in progress, the throwaway wallet's key (made and used only in the browser), and which NEAR wallet you chose.
+- **The server sees what each action needs, briefly.** A scanned wallet address goes to a Solana RPC (or Blockscout for Base) from our server, not your browser, and its holdings stay in memory for under a minute. Token lookups go to DexScreener, GeckoTerminal, Jupiter, RugCheck and honeypot.is. NEAR Intents quotes use placeholder addresses, never yours. Vercel, the host, keeps its own request logs.
+- **Your browser talks to some services directly:** public RPCs (FastNEAR, Solana, and Base on `/verify`) and the hosts of token logos. Those see your IP address. The Referrer-Policy keeps page paths, including any wallet address in them, from third parties.
+- **On-chain is public, by design.** A burial is a Solana transfer, and a grave is owned by a NEAR implicit account derived from your wallet key. Anyone can link a wallet to its graves, $BONES, epitaphs, candles and payouts. There is no private mode.
 
 ## $BONES: a token whose supply follows the dead
 
@@ -406,7 +416,7 @@ The judged submission doesn't change: it is the [`hackathon-submission`](https:/
 - **What the quorum doesn't do yet.** It's deployed with three coroners, two required. A review on 9 December found that this isn't enough. With two reports, one dishonest coroner sets every field. Surviving one liar both ways takes four coroners with three required. The coroner that completes a quorum also chooses alone which market a plot binds to and which timestamp the reading gets. The fixes, and the fourth coroner, are being built on `v2`. Until then, treat the quorum as built but not yet trustless.
 - **The relayer and app speak v2,** finding a token's pump.fun market on their own, while staying compatible with the locked v1 contract ([#36](https://github.com/BoyofMars/necropolis/pull/36)).
 - **A domain:** https://necropolis.wtf.
-- **For users:** a [guide](https://necropolis.wtf/guide), [what you own and how to check it](#your-keys-your-graves), and NEAR Intents cash-out quotes on token pages. These are app changes on `main`; the contract they run against is still the locked v1.
+- **For users:** a [guide](https://necropolis.wtf/guide), [what you own and how to check it](#your-keys-your-graves), [what the app knows about you](#what-necropolis-knows-about-you), and NEAR Intents cash-out quotes on token pages. These are app changes on `main`; the contract they run against is still the locked v1.
 
 Next: fix what the review found, run four coroners with three required, then lock v2 the way v1 is locked (the deploy script is in [#37](https://github.com/BoyofMars/necropolis/pull/37)).
 
