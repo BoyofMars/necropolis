@@ -10,14 +10,16 @@ use near_sdk::json_types::U64;
 /// Coroners may not report the future; this much clock skew is allowed.
 pub const CLOCK_SKEW_SECS: u64 = 60;
 
+// A threshold past u64 saturates: it can't be met, but it never wraps to a small one.
+
 pub fn required_volume(terms: &Terms, peak_daily_volume_usd: u64) -> u64 {
-    let share = (peak_daily_volume_usd as u128 * terms.min_peak_volume_share_bps as u128 / 10_000) as u64;
-    terms.min_volume_24h_usd.0.max(share)
+    let share = peak_daily_volume_usd as u128 * terms.min_peak_volume_share_bps as u128 / 10_000;
+    terms.min_volume_24h_usd.0.max(u64::try_from(share).unwrap_or(u64::MAX))
 }
 
 pub fn required_mcap(terms: &Terms, baseline_mcap_usd: u64) -> u64 {
-    let multiple = (baseline_mcap_usd as u128 * terms.min_mcap_multiple_x100 as u128 / 100) as u64;
-    terms.min_mcap_usd.0.max(multiple)
+    let multiple = baseline_mcap_usd as u128 * terms.min_mcap_multiple_x100 as u128 / 100;
+    terms.min_mcap_usd.0.max(u64::try_from(multiple).unwrap_or(u64::MAX))
 }
 
 /// Every criterion must hold for an observation to count as a sign of life.
@@ -68,6 +70,25 @@ pub fn advance(
     now: u64,
     event_id: u32,
 ) -> Result<(PlotState, Transition), &'static str> {
+    advance_agreed(terms, baseline_mcap, peak_volume, state, o, now, event_id, true)
+}
+
+/// `advance` for an observation combined from several coroners' reports.
+/// `majority` says whether most of those reports pass on their own; if they
+/// don't, the combination is no sign of life either, whatever its per-field
+/// medians say (no coroner saw that market).
+#[allow(clippy::too_many_arguments)]
+pub fn advance_agreed(
+    terms: &Terms,
+    baseline_mcap: u64,
+    peak_volume: u64,
+    state: &PlotState,
+    o: &Observation,
+    now: u64,
+    event_id: u32,
+    majority: bool,
+) -> Result<(PlotState, Transition), &'static str> {
+    let passes = |o: &Observation| majority && passes(terms, baseline_mcap, peak_volume, o);
     let t = o.t.0;
     if t > now + CLOCK_SKEW_SECS {
         return Err("observation is in the future");
@@ -80,7 +101,7 @@ pub fn advance(
                     return Err("observations must move forward in time");
                 }
             }
-            if passes(terms, baseline_mcap, peak_volume, o) {
+            if passes(o) {
                 Ok((
                     PlotState::Stirring { since: U64(t), last_at: U64(t), count: 1, false_dawns: *false_dawns },
                     Transition::BeganStirring,
@@ -97,7 +118,7 @@ pub fn advance(
                 return Err("observations must move forward in time");
             }
             let gap_ok = t - last_at.0 <= terms.max_gap_secs.0;
-            if !gap_ok || !passes(terms, baseline_mcap, peak_volume, o) {
+            if !gap_ok || !passes(o) {
                 return Ok((
                     PlotState::Resting { false_dawns: false_dawns + 1, last_observed_at: Some(U64(t)) },
                     Transition::FalseDawn,
@@ -148,6 +169,16 @@ mod tests {
         assert_eq!(required_volume(&terms, 10_000), 25_000);
         assert_eq!(required_mcap(&terms, BASE_MCAP), 250_000);
         assert_eq!(required_mcap(&terms, 1_000_000), 5_000_000);
+    }
+
+    // Finding 6 (medium) of the v2 review: required_mcap wrapped around.
+    #[test]
+    fn huge_baselines_saturate_instead_of_wrapping() {
+        let terms = Terms::mainnet();
+        // five times this is u64::MAX + 10, which wraps around to 9
+        let wraps = u64::MAX / 5 + 2;
+        assert_eq!(required_mcap(&terms, wraps), u64::MAX);
+        assert_eq!(required_volume(&terms, u64::MAX), u64::MAX / 10);
     }
 
     #[test]

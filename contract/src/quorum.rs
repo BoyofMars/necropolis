@@ -2,8 +2,11 @@
 //!
 //! Each current coroner keeps one report per plot. The rite runs only once
 //! `min_coroners` distinct coroners have reported the same moment (within
-//! `max_report_age_secs` of the report that completes the quorum), and every
-//! report counts once.
+//! `max_report_age_secs` of the report that completes the quorum, and after
+//! the plot's last observation), and every report counts once. The agreed
+//! moment is the median of the counted reports' times, not the completer's.
+//! A report counts only under the coroner set it was filed in: any owner
+//! change to the coroners or the quorum starts a new epoch.
 //!
 //! The combined observation takes each field's median on the side that is
 //! harder to pass: the lower median of what the rite wants high (liquidity,
@@ -12,19 +15,22 @@
 //! counted reports are honest, no field looks healthier than an honest coroner
 //! saw it; with a strict honest majority, every field lies within the range
 //! the honest coroners reported, so liars cannot hold a living coin down
-//! either. To tolerate `f` lying coroners, set `min_coroners` to `2f + 1`.
+//! either. Per-field medians can still combine into a market no coroner saw,
+//! so an observation is a sign of life only if most counted reports pass the
+//! rite on their own too. To tolerate `f` lying coroners, set `min_coroners`
+//! to `2f + 1` with at least `3f + 1` coroners (`set_quorum` enforces both).
 //!
 //! For MPC-read markets the NEAR MPC network replaces liquidity, price and
 //! market cap; the quorum still decides volume, traders, flagged share and
-//! sources.
+//! sources, and which market the plot is bound to.
 //!
 //! Burial appraisals go through the same quorum, combined on the side that
 //! gives a grave less: the lower median of value, weight, death score and the
 //! plot's weight cap, and the upper median of the baseline market cap and
 //! peak volume that a new plot must beat to rise. Decimals take the lower
-//! median, which is the honest value under an honest majority (and a wrong
-//! value only stalls a market read, which checks the mint). Symbol, name,
-//! image and model version are labels and come from the registering coroner.
+//! median; a Solana burial then replaces them with the mint's own, which the
+//! MPC network reads with the deposit. Symbol, name, image and model version
+//! are labels and come from the registering coroner.
 
 use crate::types::{Appraisal, Observation, PlotBaseline};
 use near_sdk::json_types::{U64, U128};
@@ -44,6 +50,13 @@ fn upper_median<T: Ord + Copy>(mut v: Vec<T>) -> T {
 /// Whether a report measured at `report_t` describes the moment `t`.
 pub fn same_moment(report_t: u64, t: u64, max_report_age_secs: u32) -> bool {
     report_t.abs_diff(t) <= max_report_age_secs as u64
+}
+
+/// The moment a quorum's reports describe: the lower median of their times,
+/// so the coroner who completes the quorum can't pick it. `reports` must not
+/// be empty.
+pub fn agreed_moment(reports: &[Observation]) -> U64 {
+    U64(lower_median(reports.iter().map(|o| o.t.0).collect()))
 }
 
 /// Combine reports of one moment into the observation the rite runs on, at

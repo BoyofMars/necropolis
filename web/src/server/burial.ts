@@ -241,6 +241,8 @@ export async function confirmBurial(input: ConfirmInput): Promise<ConfirmResult>
       token_account: ata.toBase58(),
       account_program: acc.owner.toBase58(),
       account_data_hex: Buffer.from(acc.data).toString("hex"),
+      // the contract has the MPC network read the mint too, and takes the grave's decimals from it
+      mint_data_hex: mintInfo ? Buffer.from(mintInfo.data).toString("hex") : "",
     };
   } else {
     const client = evmClient(chain);

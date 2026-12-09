@@ -21,13 +21,23 @@
 //! (so it can sit in a DEX). Solana and EVM holders sign a message and the
 //! Sexton relays `bones_transfer`, so they never need NEAR.
 //!
+//! A rising does no work per grave, so no plot is too big to rise. Each plot keeps a
+//! running total of what its graves' accounts would burn (each account's
+//! balance, up to what its burial minted), updated whenever one of those
+//! balances changes. The rising burns that total from the supply in one step;
+//! each grave account's own burn is written down the next time it is touched
+//! (or by `settle_grave_bones`), and every balance view nets it out before then.
+//!
 //! State lives under its own `bns:` storage keys, so adding it needed no
-//! migration. Risings before `bones_genesis` keep their per-grave shares.
+//! migration. Risings before `bones_genesis` keep their per-grave shares. The
+//! plot totals are kept from genesis on; a contract that started $BONES before
+//! them would need them backfilled before its next rising.
 
 use near_sdk::json_types::{U64, U128};
 use near_sdk::serde_json::{Value, json};
 use near_sdk::{AccountId, Gas, Promise, PromiseError, PromiseOrValue, env, ext_contract, near, require};
 
+use crate::accounts::GraveEvent;
 use crate::*;
 
 pub const BONES_DECIMALS: u8 = 6;
@@ -56,6 +66,12 @@ fn event_supply_key(event_id: u32) -> Vec<u8> {
 fn claim_key(event_id: u32, holder: &AccountId) -> Vec<u8> {
     format!("bns:cl:{}:{}", event_id, holder).into_bytes()
 }
+/// What a plot's rising would burn now (see the module doc).
+fn plot_burn_key(plot_id: &str) -> Vec<u8> {
+    format!("bns:plot:{}", plot_id).into_bytes()
+}
+/// Grave accounts `settle_grave_bones` takes per call.
+const MAX_SETTLE: usize = 50;
 /// Released when MPC signing fails, so the claim can be retried (see `on_payout_signed`).
 pub(crate) fn release_bones_claim(payout_key_rest: &str) {
     env::storage_remove(format!("bns:cl:{}", payout_key_rest).as_bytes());
@@ -163,6 +179,14 @@ fn mul_div(a: u128, b: u128, c: u128) -> Option<u128> {
     (a / c).checked_mul(b)?.checked_add((a % c).checked_mul(b)? / c)
 }
 
+/// A burn a rising made from a grave account and nobody has written down yet.
+struct PendingBurn {
+    grave_id: u64,
+    record: GraveBones,
+    event_id: u32,
+    burn: u128,
+}
+
 /// Where a holder's share goes by default: their own key on the risen chain.
 fn account_recipient(holder: &AccountId, chain: Chain) -> Option<String> {
     match auth::owner_kind(holder) {
@@ -184,7 +208,12 @@ impl Contract {
         self.bones_genesis_event().is_some_and(|g| event_id >= g)
     }
 
+    /// A balance, net of a burn its plot's rising made but nobody has written down yet.
     pub(crate) fn bones_balance(&self, a: &AccountId) -> u128 {
+        self.stored_bones(a) - self.pending_burn(a).map_or(0, |p| p.burn)
+    }
+
+    fn stored_bones(&self, a: &AccountId) -> u128 {
         raw_get(&balance_key(a)).unwrap_or(0)
     }
 
@@ -192,9 +221,98 @@ impl Contract {
         raw_get(SUPPLY_KEY).unwrap_or(0)
     }
 
+    /// What a plot's graves would burn if it rose now.
+    pub(crate) fn plot_burn(&self, plot_id: &str) -> u128 {
+        raw_get(&plot_burn_key(plot_id)).unwrap_or(0)
+    }
+
+    /// A grave account whose BONES still count toward its plot's burn.
+    fn unsettled_grave(&self, a: &AccountId) -> Option<(u64, GraveBones)> {
+        let id = accounts::grave_id_of(a, &env::current_account_id())?;
+        let gb: GraveBones = raw_get(&grave_key(id))?;
+        (!gb.settled).then_some((id, gb))
+    }
+
+    /// The rising of a grave's plot, if it has risen.
+    fn rising_of_grave(&self, grave_id: u64) -> Option<u32> {
+        let g = self.graves.get(grave_id as u32)?;
+        match self.plots.get(&g.plot_id)?.state {
+            PlotState::Risen { event_id, .. } => Some(event_id),
+            _ => None,
+        }
+    }
+
+    /// A burn a rising made from this grave account that is not written down
+    /// yet. Every change to a grave account's balance writes its burn down
+    /// first, so until then its stored balance is the one it held at the rising.
+    fn pending_burn(&self, a: &AccountId) -> Option<PendingBurn> {
+        let (grave_id, record) = self.unsettled_grave(a)?;
+        let event_id = self.rising_of_grave(grave_id)?;
+        let burn = self.stored_bones(a).min(record.amount.0);
+        Some(PendingBurn { grave_id, record, event_id, burn })
+    }
+
+    /// Write down a grave account's burn, as of the rising that made it.
+    pub(crate) fn settle_bones(&mut self, a: &AccountId) {
+        let Some(p) = self.pending_burn(a) else { return };
+        let after = self.stored_bones(a) - p.burn;
+        raw_set(&balance_key(a), &after);
+        // its last checkpoint is from before the rising (nothing changed it since)
+        let mut cps: Vec<(u32, u128)> = raw_get(&checkpoint_key(a)).unwrap_or_default();
+        match cps.last_mut() {
+            Some(last) if last.0 == p.event_id => last.1 = after,
+            _ => cps.push((p.event_id, after)),
+        }
+        raw_set(&checkpoint_key(a), &cps);
+        let mut gb = p.record.clone();
+        gb.burned = U128(p.burn);
+        gb.settled = true;
+        raw_set(&grave_key(p.grave_id), &gb);
+        if p.burn > 0 {
+            let memo = format!("grave {} rose", p.grave_id);
+            ft_event("ft_burn", json!({ "owner_id": a, "amount": U128(p.burn) }), Some(&memo));
+        }
+        let e = self.burn_history_event(a, &p);
+        self.grave_log_event(p.grave_id, e);
+    }
+
+    /// A grave's burn as its history records it: at the rising that made it.
+    fn burn_history_event(&self, a: &AccountId, p: &PendingBurn) -> GraveEvent {
+        GraveEvent {
+            at: self.events.get(p.event_id).map_or(U64(now_secs()), |e| e.at),
+            kind: "bones_burned".into(),
+            account: Some(a.clone()),
+            amount: Some(U128(p.burn)),
+            symbol: Some("BONES".into()),
+            note: Some(format!("its coin rose (rising #{})", p.event_id)),
+        }
+    }
+
+    /// The history line a grave's pending burn will get once written down.
+    pub(crate) fn pending_burn_event(&self, grave_id: u64) -> Option<GraveEvent> {
+        let a = accounts::grave_account(&env::current_account_id(), grave_id);
+        let p = self.pending_burn(&a)?;
+        Some(self.burn_history_event(&a, &p))
+    }
+
+    /// Keep the plot's burn total in step with a grave account's balance.
+    fn track_plot_burn(&mut self, a: &AccountId, old: u128, new: u128) {
+        let Some((id, gb)) = self.unsettled_grave(a) else { return };
+        let Some(plot_id) = self.graves.get(id as u32).map(|g| g.plot_id.clone()) else { return };
+        let (was, now) = (old.min(gb.amount.0), new.min(gb.amount.0));
+        if was != now {
+            let total = self.plot_burn(&plot_id) - was + now;
+            raw_set(&plot_burn_key(&plot_id), &total);
+        }
+    }
+
     /// Set a balance and checkpoint it against the number of risings so far.
     /// A checkpoint `(k, v)` means "v from just before rising k was recorded".
+    /// Callers read balances through `bones_balance`, which already nets out a
+    /// pending burn; that burn is written down here before the new balance.
     fn set_bones_balance(&mut self, a: &AccountId, v: u128) {
+        self.settle_bones(a);
+        let old = self.stored_bones(a);
         raw_set(&balance_key(a), &v);
         let k = self.events.len();
         let mut cps: Vec<(u32, u128)> = raw_get(&checkpoint_key(a)).unwrap_or_default();
@@ -203,12 +321,17 @@ impl Contract {
             _ => cps.push((k, v)),
         }
         raw_set(&checkpoint_key(a), &cps);
+        self.track_plot_burn(a, old, v);
     }
 
     /// Balance an account held at the moment rising `event_id` happened.
     pub(crate) fn bones_balance_at(&self, a: &AccountId, event_id: u32) -> u128 {
         let cps: Vec<(u32, u128)> = raw_get(&checkpoint_key(a)).unwrap_or_default();
-        cps.iter().rev().find(|(k, _)| *k <= event_id).map(|(_, v)| *v).unwrap_or(0)
+        let v = cps.iter().rev().find(|(k, _)| *k <= event_id).map(|(_, v)| *v).unwrap_or(0);
+        match self.pending_burn(a) {
+            Some(p) if event_id >= p.event_id => v - p.burn,
+            _ => v,
+        }
     }
 
     pub(crate) fn bones_log_len(&self) -> u64 {
@@ -243,21 +366,6 @@ impl Contract {
         self.bones_log(now_secs(), "mint", to, amount, grave_id, memo);
     }
 
-    /// Burn up to `amount` from `from`; returns what was actually burned.
-    pub(crate) fn bones_burn(&mut self, from: &AccountId, amount: u128, grave_id: u64) -> u128 {
-        let b = self.bones_balance(from);
-        let x = b.min(amount);
-        if x == 0 {
-            return 0;
-        }
-        self.set_bones_balance(from, b - x);
-        raw_set(SUPPLY_KEY, &(self.bones_supply() - x));
-        let memo = format!("grave {} rose", grave_id);
-        ft_event("ft_burn", json!({ "owner_id": from, "amount": U128(x) }), Some(&memo));
-        self.bones_log(now_secs(), "burn", from, x, grave_id, memo);
-        x
-    }
-
     pub(crate) fn bones_transfer_internal(&mut self, from: &AccountId, to: &AccountId, amount: u128, memo: Option<&str>) {
         require!(from != to, "sender and receiver must differ");
         require!(amount > 0, "the amount must be positive");
@@ -281,26 +389,31 @@ impl Contract {
             &grave_key(grave_id),
             &GraveBones { minted_to: acct.clone(), amount: U128(weight as u128), burned: U128(0), settled: false },
         );
+        // the account holds at least what was just minted: all of it burns if the plot rises
+        if let Some(plot_id) = self.graves.get(grave_id as u32).map(|g| g.plot_id.clone()) {
+            let total = self.plot_burn(&plot_id) + weight as u128;
+            raw_set(&plot_burn_key(&plot_id), &total);
+        }
         self.grave_log(grave_id, "bones_minted", Some(acct), Some(weight as u128), Some("BONES".into()), None);
     }
 
     /// From `apply_observation`, just before a rising is recorded: burn the BONES
-    /// the risen plot's buriers still hold. BONES they already sold stay out there.
+    /// the risen plot's buriers still hold. BONES they already sold stay out
+    /// there. The supply drops by the plot's running total at once; each grave
+    /// account's share of it is written down later (`settle_bones`).
     pub(crate) fn bones_on_rising(&mut self, plot_id: &str) {
         if self.bones_genesis_event().is_none() {
             return;
         }
-        for id in self.plot_graves.get(plot_id).cloned().unwrap_or_default() {
-            let Some(mut gb) = raw_get::<GraveBones>(&grave_key(id)) else { continue };
-            if gb.settled {
-                continue;
-            }
-            let burned = self.bones_burn(&gb.minted_to, gb.amount.0, id);
-            gb.burned = U128(burned);
-            gb.settled = true;
-            raw_set(&grave_key(id), &gb);
-            self.grave_log(id, "bones_burned", Some(gb.minted_to), Some(burned), Some("BONES".into()), Some("its coin rose".into()));
+        let burn = self.plot_burn(plot_id);
+        env::storage_remove(&plot_burn_key(plot_id));
+        if burn == 0 {
+            return;
         }
+        raw_set(SUPPLY_KEY, &(self.bones_supply() - burn));
+        let first_grave = self.plot_graves.get(plot_id).and_then(|ids| ids.first().copied()).unwrap_or(0);
+        let note = format!("{} rose: the BONES still in its graves", plot_id);
+        self.bones_log(now_secs(), "burn", &env::current_account_id(), burn, first_grave, note);
     }
 
     /// Every grave of a risen plot has been raised (its payout signed), so the
@@ -558,8 +671,32 @@ impl Contract {
         (from..end).filter_map(|i| raw_get(&log_key(i))).collect()
     }
 
+    /// What a grave minted and burned. A burn its plot's rising made counts
+    /// here at once, whether or not it has been written down yet.
     pub fn get_grave_bones(&self, grave_id: u64) -> Option<GraveBones> {
-        raw_get(&grave_key(grave_id))
+        let gb: GraveBones = raw_get(&grave_key(grave_id))?;
+        match self.pending_burn(&gb.minted_to) {
+            Some(p) => Some(GraveBones { burned: U128(p.burn), settled: true, ..gb }),
+            None => Some(gb),
+        }
+    }
+
+    /// Write down the burns that risings made from these graves' accounts
+    /// (balances already net them out; this records them in each grave's
+    /// history and as NEP-141 `ft_burn` events). Anyone may call it, for up
+    /// to 50 graves at a time. Returns how many it wrote down.
+    pub fn settle_grave_bones(&mut self, grave_ids: Vec<u64>) -> u32 {
+        require!(grave_ids.len() <= MAX_SETTLE, "at most 50 graves at a time");
+        let me = env::current_account_id();
+        let mut n = 0;
+        for id in grave_ids {
+            let acct = accounts::grave_account(&me, id);
+            if self.pending_burn(&acct).is_some() {
+                self.settle_bones(&acct);
+                n += 1;
+            }
+        }
+        n
     }
 
     pub fn get_bones_balance_at(&self, account_id: AccountId, event_id: u32) -> U128 {

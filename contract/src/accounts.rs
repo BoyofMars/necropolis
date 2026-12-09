@@ -62,6 +62,12 @@ pub struct GraveEvent {
     pub note: Option<String>,
 }
 
+/// After every line at or before `e.at`.
+fn insert_in_order(h: &mut Vec<GraveEvent>, e: GraveEvent) {
+    let i = h.iter().rposition(|x| x.at.0 <= e.at.0).map_or(0, |i| i + 1);
+    h.insert(i, e);
+}
+
 impl Contract {
     pub(crate) fn grave_log(
         &mut self,
@@ -72,11 +78,17 @@ impl Contract {
         symbol: Option<String>,
         note: Option<String>,
     ) {
+        self.grave_log_event(grave_id, GraveEvent { at: U64(now_secs()), kind: kind.into(), account, amount: amount.map(U128), symbol, note });
+    }
+
+    /// Add a line to a grave's history, in time order (a BONES burn is
+    /// written down after the rising that made it; see bones.rs).
+    pub(crate) fn grave_log_event(&mut self, grave_id: u64, e: GraveEvent) {
         let mut h: Vec<GraveEvent> = raw_get(&history_key(grave_id)).unwrap_or_default();
         if h.len() >= HISTORY_CAP {
             h.remove(1); // keep the burial, drop the oldest after it
         }
-        h.push(GraveEvent { at: U64(now_secs()), kind: kind.into(), account, amount: amount.map(U128), symbol, note });
+        insert_in_order(&mut h, e);
         raw_set(&history_key(grave_id), &h);
     }
 
@@ -161,7 +173,13 @@ impl Contract {
     }
 
     /// What a grave earned, paid out and who held it, oldest first.
+    /// A burn its coin's rising made from the grave's BONES shows here at
+    /// once, at the rising, whether or not it has been written down yet.
     pub fn get_grave_history(&self, grave_id: u64) -> Vec<GraveEvent> {
-        raw_get(&history_key(grave_id)).unwrap_or_default()
+        let mut h: Vec<GraveEvent> = raw_get(&history_key(grave_id)).unwrap_or_default();
+        if let Some(e) = self.pending_burn_event(grave_id) {
+            insert_in_order(&mut h, e);
+        }
+        h
     }
 }

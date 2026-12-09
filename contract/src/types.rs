@@ -124,6 +124,8 @@ pub struct AppraisalReport {
     pub appraisal: Appraisal,
     /// when the contract recorded it, unix seconds
     pub at: U64,
+    /// the coroner set it was filed under (`get_coroner_epoch`); it counts only in that one
+    pub epoch: u32,
 }
 
 /// A coroner's report for a plot, waiting for the quorum.
@@ -132,6 +134,36 @@ pub struct AppraisalReport {
 pub struct VitalsReport {
     pub coroner: AccountId,
     pub observation: Observation,
+    /// the market the coroner read, for a plot whose market the MPC network reads
+    pub pool: Option<String>,
+}
+
+/// A vitals report as stored.
+#[near(serializers = [borsh])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredReport {
+    pub observation: Observation,
+    pub pool: Option<String>,
+    /// the coroner set it was filed under; it counts only in that one
+    pub epoch: u32,
+}
+
+/// A report that counted toward a quorum: who filed it and the moment it measured.
+#[near(serializers = [json])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CountedReport {
+    pub coroner: AccountId,
+    pub t: U64,
+}
+
+/// What a quorum agreed on, carried to the MPC callback of `observe_market`.
+#[near(serializers = [json])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Agreement {
+    /// the reports to spend once the MPC network confirms the market
+    pub counted: Vec<CountedReport>,
+    /// most of those reports pass the rite on their own (with the MPC-read market)
+    pub majority: bool,
 }
 
 #[near(serializers = [borsh, json])]
@@ -287,12 +319,14 @@ pub struct EvmLogArg {
 #[serde(tag = "kind", rename_all = "lowercase")]
 #[derive(Clone, Debug)]
 pub enum DepositProof {
-    /// The grave's token account, read by the MPC network after the deposit tx.
+    /// The grave's token account and the token's mint, read by the MPC network
+    /// after the deposit tx. The mint gives the grave its decimals.
     Solana {
         tx_signature: String,
         token_account: String,
         account_program: String,
         account_data_hex: String,
+        mint_data_hex: String,
     },
     /// The ERC-20 Transfer log of the deposit.
     Evm { log: EvmLogArg },

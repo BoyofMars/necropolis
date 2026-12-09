@@ -43,6 +43,12 @@ impl Contract {
         self.quorum()
     }
 
+    /// The coroner set's version: every owner change to the coroners or the
+    /// quorum starts a new one, and only reports filed in the current one count.
+    pub fn get_coroner_epoch(&self) -> u32 {
+        self.coroner_epoch()
+    }
+
     /// Coroners' reports for a plot that are waiting for the quorum.
     pub fn get_vitals_reports(&self, plot_id: String) -> Vec<VitalsReport> {
         self.vitals_reports(&plot_id)

@@ -116,9 +116,14 @@ pub struct Pair {
 }
 
 /// Raydium CPMM `PoolState` (offsets from raydium-sdk-v2 `CpmmPoolInfoLayout`).
-pub fn parse_cpmm_pool(d: &[u8]) -> Result<Pair, &'static str> {
+/// A pool that has not reached its `open_time` takes no swaps yet; anyone can
+/// create one at any price, so it is refused rather than read.
+pub fn parse_cpmm_pool(d: &[u8], now_secs: u64) -> Result<Pair, &'static str> {
     if d.len() < CPMM_POOL_MIN_LEN || d[..8] != CPMM_POOL_DISCRIMINATOR {
         return Err("not a Raydium CPMM pool account");
+    }
+    if u64_at(d, 373) > now_secs {
+        return Err("this pool has not opened for trading yet");
     }
     let sum = |a: u64, b: u64, c: u64| a.checked_add(b).and_then(|x| x.checked_add(c)).ok_or("pool fee counters overflow");
     Ok(Pair {
@@ -272,6 +277,21 @@ pub struct SolFeed {
     pub owner: Pubkey,
     pub feed_id: [u8; 32],
     pub max_age_secs: u64,
+    /// the one account prices come from: Pyth's sponsored feed for `feed_id`
+    pub account: Pubkey,
+}
+
+/// Pyth's push oracle program, under which the sponsored price feeds live.
+pub fn pyth_push_oracle() -> Pubkey {
+    solana::b58("pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT").unwrap()
+}
+
+/// The price feed account Pyth keeps updated for `feed_id` (shard 0):
+/// `[0u16, feed_id]` under the push oracle. Anyone can post a verified update
+/// to an account of their own, so only this one is read.
+pub fn sponsored_feed_account(feed_id: &[u8; 32]) -> Option<Pubkey> {
+    let shard = 0u16.to_le_bytes();
+    solana::find_program_address(&[shard.as_slice(), feed_id.as_slice()], &pyth_push_oracle()).map(|(k, _)| k)
 }
 
 /// USD per whole SOL, 1e18, from a fully verified, fresh Pyth update: the
@@ -310,14 +330,22 @@ pub fn sol_usd_e18(owner: &Pubkey, data: &[u8], feed: &SolFeed, now_secs: u64) -
 pub struct Mint {
     pub supply: u64,
     pub decimals: u8,
+    /// someone can still mint more, so `supply` can change at will
+    pub mintable: bool,
 }
 
-/// SPL Token / Token-2022 mint base layout (82 bytes).
+/// SPL Token / Token-2022 mint base layout (82 bytes): a `COption` mint
+/// authority (u32 tag, key), supply, decimals, initialised.
 pub fn parse_mint(d: &[u8]) -> Result<Mint, &'static str> {
     if d.len() < 82 || d[45] != 1 {
         return Err("not an initialised SPL mint");
     }
-    Ok(Mint { supply: u64_at(d, 36), decimals: d[44] })
+    let mintable = match d[0..4] {
+        [0, 0, 0, 0] => false,
+        [1, 0, 0, 0] => true,
+        _ => return Err("not an initialised SPL mint"),
+    };
+    Ok(Mint { supply: u64_at(d, 36), decimals: d[44], mintable })
 }
 
 // ------------------------------------------------------------------- math
@@ -426,6 +454,9 @@ pub struct Rules<'a> {
     /// SOL/USD source; without one, SOL-quoted markets are refused
     pub sol_feed: Option<SolFeed>,
     pub now_secs: u64,
+    /// refuse a token whose mint authority can still print supply (mainnet):
+    /// its market cap would be whatever the authority makes it
+    pub refuse_mintable: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -451,6 +482,9 @@ fn quote_price(quote: Quote, rest: &[(Pubkey, Vec<u8>)], price_key: Option<Pubke
         Quote::Sol => {
             let feed = rules.sol_feed.as_ref().ok_or("SOL-quoted markets need a SOL/USD feed")?;
             let key = price_key.ok_or("a SOL-quoted market needs the SOL/USD feed account")?;
+            if key != feed.account {
+                return Err("the price account is not Pyth's sponsored SOL/USD feed");
+            }
             let (owner, data) = rest.first().ok_or("missing the SOL/USD feed account")?;
             Ok((sol_usd_e18(owner, data, feed, rules.now_secs)?, Some(key)))
         }
@@ -463,6 +497,18 @@ fn require_token_program(owner: &Pubkey) -> Result<(), &'static str> {
     } else {
         Err("vault or mint is not an SPL token account")
     }
+}
+
+/// The token's mint, checked against the plot and the rules.
+fn read_mint(data: &[u8], token_decimals: u8, rules: &Rules) -> Result<Mint, &'static str> {
+    let mint = parse_mint(data)?;
+    if mint.decimals != token_decimals {
+        return Err("mint decimals mismatch");
+    }
+    if rules.refuse_mintable && mint.mintable {
+        return Err("the token still has a mint authority, so its supply and market cap can be changed at will");
+    }
+    Ok(mint)
 }
 
 /// Everything the contract needs to send one MPC request and apply its result.
@@ -518,7 +564,7 @@ fn prepare_pool(
 ) -> Result<Prepared, &'static str> {
     let pool_data = &accounts[0].1;
     let pair = match venue {
-        Venue::RaydiumCpmm => parse_cpmm_pool(pool_data)?,
+        Venue::RaydiumCpmm => parse_cpmm_pool(pool_data, rules.now_secs)?,
         Venue::RaydiumAmmV4 => parse_amm_v4(pool_data, rules.now_secs)?,
         Venue::PumpSwap => parse_pump_pool(pool_data)?,
         Venue::PumpCurve => return Err("a bonding curve is not a pool"),
@@ -560,10 +606,7 @@ fn prepare_pool(
     if tv.mint != token_mint || qv.mint != quote_mint {
         return Err("vault holds a different mint than the pool says");
     }
-    let mint = parse_mint(mint_data)?;
-    if mint.decimals != token_decimals {
-        return Err("mint decimals mismatch");
-    }
+    let mint = read_mint(mint_data, token_decimals, rules)?;
     let real_token = tv.amount.checked_sub(pair.held_back[t]).ok_or("token vault below accrued fees")?;
     let real_quote = qv.amount.checked_sub(pair.held_back[q]).ok_or("quote vault below accrued fees")?;
     let reserves = Reserves {
@@ -618,10 +661,7 @@ fn prepare_curve(
     }
     let (mint_owner, mint_data) = &accounts[1];
     require_token_program(mint_owner)?;
-    let mint = parse_mint(mint_data)?;
-    if mint.decimals != token_decimals {
-        return Err("mint decimals mismatch");
-    }
+    let mint = read_mint(mint_data, token_decimals, rules)?;
     let reserves = Reserves { token: curve.virtual_token, quote: curve.virtual_quote, real_quote: curve.real_quote, sides: 1 };
     let (quote_usd, price_account) = quote_price(quote, &accounts[2..], price_key, rules)?;
     let reading = compute_reading(reserves, token_decimals, quote_decimals, quote_usd, mint.supply)?;
@@ -739,10 +779,42 @@ pub(crate) mod tests {
         vec![(b(CPMM), Venue::RaydiumCpmm), (b(AMM_V4), Venue::RaydiumAmmV4), (b(PUMP_SWAP), Venue::PumpSwap), (b(PUMP), Venue::PumpCurve)]
     }
     fn sol_feed() -> SolFeed {
-        SolFeed { owner: b(PYTH_RECEIVER), feed_id: h32(SOL_USD_FEED), max_age_secs: 600 }
+        let feed_id = h32(SOL_USD_FEED);
+        SolFeed { owner: b(PYTH_RECEIVER), feed_id, max_age_secs: 600, account: sponsored_feed_account(&feed_id).unwrap() }
     }
     fn rules<'a>(venues: &'a [(Pubkey, Venue)], stables: &'a [(Pubkey, u8)]) -> Rules<'a> {
-        Rules { venues, stables, sol_feed: Some(sol_feed()), now_secs: PUBLISHED + 30 }
+        // the devnet NGMI mint keeps its authority; mainnet refusal is tested through the contract
+        Rules { venues, stables, sol_feed: Some(sol_feed()), now_secs: PUBLISHED + 30, refuse_mintable: false }
+    }
+
+    // Finding 10 of the v2 review: the price account is pinned, not chosen.
+    #[test]
+    fn the_sponsored_sol_usd_feed_is_the_one_pyth_keeps_updated() {
+        // the address Pyth lists for SOL/USD on every Solana cluster, and the account in the fixture
+        assert_eq!(solana::to_b58(&sponsored_feed_account(&h32(SOL_USD_FEED)).unwrap()), "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE");
+        assert_eq!(fixture("pyth_sol_usd")[0].key, sol_feed().account);
+    }
+
+    // Finding 11 of the v2 review: a live mint authority is read, and refused on mainnet.
+    #[test]
+    fn a_mint_authority_is_read_from_the_mint() {
+        let mut d = fixture("pumpswap_sol")[3].data.clone();
+        assert!(!parse_mint(&d).unwrap().mintable, "pump.fun revokes the mint authority");
+        d[0] = 1;
+        assert!(parse_mint(&d).unwrap().mintable);
+        d[1] = 1;
+        assert!(parse_mint(&d).is_err(), "a COption tag is 0 or 1");
+    }
+
+    // Finding 1 of the v2 review: a CPMM pool before its open time is not a market yet.
+    #[test]
+    fn a_cpmm_pool_is_read_only_after_it_opens() {
+        let m = live_market();
+        let pool = &m.accounts[0].data;
+        let open = u64_at(pool, 373);
+        assert_eq!(open, 1_794_319_724, "the live NGMI pool's open_time");
+        assert!(parse_cpmm_pool(pool, open).is_ok());
+        assert_eq!(parse_cpmm_pool(pool, open - 1), Err("this pool has not opened for trading yet"));
     }
     /// the market's accounts followed by the Pyth SOL/USD feed
     fn with_pyth(market: &[LiveAccount]) -> (Vec<([u8; 32], Vec<u8>)>, Pubkey) {
