@@ -54,21 +54,35 @@ fn spl_account(mint: &[u8; 32], owner: &[u8; 32], amount: u64) -> Vec<u8> {
     d
 }
 
-/// sha256(borsh(ForeignTxSignPayload::V1 { Solana request, [AccountState value] })): what the MPC
-/// network signs after reading one account at `Finalized`. Same layout as `contract/src/foreign.rs`.
-fn solana_payload_hash(tx_sig: &[u8; 64], account: &[u8; 32], data: &[u8]) -> String {
+/// An SPL mint (82 bytes): no mint authority, `decimals`, initialised.
+fn spl_mint(decimals: u8) -> Vec<u8> {
+    let mut d = vec![0u8; 82];
+    d[36..44].copy_from_slice(&1_000_000_000_000u64.to_le_bytes());
+    d[44] = decimals;
+    d[45] = 1;
+    d
+}
+
+/// sha256(borsh(ForeignTxSignPayload::V1 { Solana request, [AccountState values] })): what the
+/// MPC network signs after reading these token-program accounts at `Finalized` (a burial reads
+/// the grave's token account, then the mint). Same layout as `contract/src/foreign.rs`.
+fn solana_payload_hash(tx_sig: &[u8; 64], accounts: &[(&[u8; 32], &[u8])]) -> String {
     let mut w = vec![0u8, 2]; // V1, ForeignChainRpcRequest::Solana
     w.extend_from_slice(tx_sig);
     w.push(1); // SvmFinality::Finalized
-    w.extend_from_slice(&1u32.to_le_bytes());
-    w.push(2); // SvmExtractor::AccountState
-    w.extend_from_slice(account);
-    w.extend_from_slice(&1u32.to_le_bytes());
-    w.push(6); // ExtractedValue::SvmExtractedValue
-    w.push(1); // SvmExtractedValue::AccountState
-    w.extend_from_slice(&b58_32(TOKEN_PROGRAM));
-    w.extend_from_slice(&(data.len() as u32).to_le_bytes());
-    w.extend_from_slice(data);
+    w.extend_from_slice(&(accounts.len() as u32).to_le_bytes());
+    for (key, _) in accounts {
+        w.push(2); // SvmExtractor::AccountState
+        w.extend_from_slice(*key);
+    }
+    w.extend_from_slice(&(accounts.len() as u32).to_le_bytes());
+    for (_, data) in accounts {
+        w.push(6); // ExtractedValue::SvmExtractedValue
+        w.push(1); // SvmExtractedValue::AccountState
+        w.extend_from_slice(&b58_32(TOKEN_PROGRAM));
+        w.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        w.extend_from_slice(data);
+    }
     hex::encode(sha256(&w))
 }
 
@@ -161,10 +175,14 @@ async fn bury(c: &Cemetery, b: Burial<'_>) -> Result<Option<u64>> {
     tx_sig[..32].copy_from_slice(&sha256(format!("tx|{}|{}", b.tag, path).as_bytes()));
     tx_sig[32..].copy_from_slice(&sha256(format!("tx2|{}|{}", b.tag, path).as_bytes()));
     let claimed = spl_account(&b.mint, &grave, b.amount);
+    let mint_data = spl_mint(6);
 
     match b.chain {
-        Chain::Honest => see(c, &tx_sig, &solana_payload_hash(&tx_sig, &token_account, &claimed)).await?,
-        Chain::Holds(real) => see(c, &tx_sig, &solana_payload_hash(&tx_sig, &token_account, &spl_account(&b.mint, &grave, real))).await?,
+        Chain::Honest => see(c, &tx_sig, &solana_payload_hash(&tx_sig, &[(&token_account, &claimed[..]), (&b.mint, &mint_data[..])])).await?,
+        Chain::Holds(real) => {
+            let held = spl_account(&b.mint, &grave, real);
+            see(c, &tx_sig, &solana_payload_hash(&tx_sig, &[(&token_account, &held[..]), (&b.mint, &mint_data[..])])).await?
+        }
         Chain::Unseen => {}
     }
 
@@ -183,6 +201,7 @@ async fn bury(c: &Cemetery, b: Burial<'_>) -> Result<Option<u64>> {
                 "token_account": b58(&token_account),
                 "account_program": TOKEN_PROGRAM,
                 "account_data_hex": hex::encode(&claimed),
+                "mint_data_hex": hex::encode(&mint_data),
             },
             "appraisal": {
                 "symbol": "RUG", "name": "Rugged", "decimals": 6, "image": null,
