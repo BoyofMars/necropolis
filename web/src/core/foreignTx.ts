@@ -191,6 +191,51 @@ export function verifyArgs(req: ForeignRequest, expectedHash?: string, domainId 
   };
 }
 
+/** SPL Token program: every SPL transfer touches it, so it has fresh transactions on every cluster. */
+export const SPL_TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+
+/**
+ * How far behind the finalized tip a Solana read's anchor may be: 150 slots,
+ * about a minute. The MPC network does not answer a read anchored on an old
+ * transaction. Live on 2026-12-09, with the same four accounts at the same
+ * moment: anchored on the NGMI pool's last trade (2026-11-10, 10.4M slots
+ * back) it timed out (NEAR tx 8WrrfGLkwTLRviedoLKbaj5WmUQTVCpvisSKp4FTg3vP);
+ * anchored on a Token-program transaction finalized seconds earlier it signed
+ * in 11 s (NEAR tx 8opn7qeVTWujYBr1RWcBrG6Mfh4RDHUSajyJoc5qAe2p).
+ */
+export const MAX_ANCHOR_AGE_SLOTS = 150;
+
+/** A finalized transaction, as `getSignaturesForAddress` lists it. */
+export interface AnchorCandidate {
+  signature: string;
+  slot: number;
+  err: unknown;
+}
+
+/** The newest candidate that succeeded and is at most `maxAgeSlots` behind `tip`, or null. */
+export function freshAnchor(tip: number, candidates: AnchorCandidate[], maxAgeSlots = MAX_ANCHOR_AGE_SLOTS): string | null {
+  let best: AnchorCandidate | null = null;
+  for (const c of candidates) {
+    if (c.err || tip - c.slot > maxAgeSlots) continue;
+    if (!best || c.slot > best.slot) best = c;
+  }
+  return best?.signature ?? null;
+}
+
+/**
+ * The anchor for an MPC read of a market's accounts. The MPC network checks
+ * only that the anchor exists and succeeded, then reads the accounts at a slot
+ * no earlier than the anchor's, so the anchor need not touch the market; it
+ * must be fresh. A busy market's own last trade is; an idle pool's may be
+ * weeks old, and then a fresh Token-program transaction stands in.
+ * `recent(address)` lists an address's finalized transactions.
+ */
+export async function marketAnchor(tip: number, market: string, recent: (address: string) => Promise<AnchorCandidate[]>): Promise<string> {
+  const anchor = freshAnchor(tip, await recent(market)) ?? freshAnchor(tip, await recent(SPL_TOKEN_PROGRAM));
+  if (!anchor) throw new Error("no transaction finalized in the last minute to anchor the MPC read on");
+  return anchor;
+}
+
 /** ERC-20 Transfer(address,address,uint256) topic0 */
 export const ERC20_TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 
