@@ -34,7 +34,7 @@ export const PAGE_CARDS = {
     accent: "Check it.",
     sub: "Every live claim, re-checked in your browser from public RPCs.",
     // What the desk checks, not what it found: the card is cached, the results are live.
-    marks: ["Re-derives every vault address", "Finds every deposit on its own chain", "Checks grave accounts are keyless", "Checks $BONES supply = minted − burned", "Checks the contract has no keys"],
+    marks: ["Re-derives every vault address", "Finds every deposit on its chain", "Checks every account is keyless", "Checks $BONES = minted − burned"],
   },
   guide: {
     path: "/guide",
