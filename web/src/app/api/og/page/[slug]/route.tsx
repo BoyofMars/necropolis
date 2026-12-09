@@ -38,7 +38,8 @@ function Stats({ items }: { items: Numbers }) {
       {items.map(([k, v]) => (
         <div key={k} style={{ display: "flex", flexDirection: "column" }}>
           <span style={{ fontSize: 15, letterSpacing: 4, color: C.bone3 }}>{k}</span>
-          <span style={{ fontFamily: "Cormorant", fontWeight: 600, fontSize: 60, lineHeight: 1, color: C.bone, marginTop: 8 }}>{v}</span>
+          {/* Hanken, not Cormorant: Cormorant's old-style figures make "10" read as "IO". */}
+          <span style={{ fontFamily: "Hanken", fontWeight: 600, fontSize: 48, lineHeight: 1, color: C.bone, marginTop: 10 }}>{v}</span>
         </div>
       ))}
     </div>
@@ -99,7 +100,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string }>
           {card.accent ? <span style={{ ...headline, color: C.emberBright }}>{card.accent}</span> : null}
         </div>
         <span style={{ fontSize: 27, lineHeight: 1.35, color: C.bone2, marginTop: 18, maxWidth: 1010 }}>{card.sub}</span>
-        <div style={{ display: "flex", marginTop: "auto" }}>{extra}</div>
+        <div style={{ display: "flex", marginTop: "auto", paddingTop: 24 }}>{extra}</div>
         <div style={{ display: "flex", justifyContent: "space-between", marginTop: 22, fontSize: 18, color: C.bone3 }}>
           <span>
             {host}
