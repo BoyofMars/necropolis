@@ -11,7 +11,7 @@ test("scanner rejects an invalid address and a chain mismatch", async ({ page, r
   await page.goto("/scan");
   await page.getByLabel("Wallet address").fill("not-a-wallet");
   await expect(page.getByText("That isn’t a Solana or Base address.")).toBeVisible();
-  const res = await request.get("/api/scan?chain=sol&address=0x8887B645A0F15CE7AC5DCd01b0385c0740131C43");
+  const res = await request.post("/api/scan", { data: { chain: "sol", address: "0x8887B645A0F15CE7AC5DCd01b0385c0740131C43" } });
   expect(res.status()).toBe(400);
   expect((await res.json()).code).toBe("CHAIN_MISMATCH");
 });

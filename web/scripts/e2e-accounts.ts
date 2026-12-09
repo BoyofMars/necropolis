@@ -120,7 +120,7 @@ async function bury(u: Keypair, symbol: string): Promise<number> {
   }
   let bag: { address: string; symbol: string; amountRaw: string } | undefined;
   for (let i = 0; i < 10 && !bag; i++) {
-    const scan = await call<{ entries: { address: string; symbol: string; amountRaw: string }[] }>(`/api/scan?chain=sol-devnet&address=${owner}`);
+    const scan = await call<{ entries: { address: string; symbol: string; amountRaw: string }[] }>("/api/scan", { chain: "sol-devnet", address: owner });
     bag = scan.entries.find((e) => e.symbol === symbol);
     if (!bag) await sleep(3_000);
   }
