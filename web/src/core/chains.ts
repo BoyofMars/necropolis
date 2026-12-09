@@ -7,8 +7,8 @@
  */
 import bs58 from "bs58";
 
-export type ChainId = "sol" | "base" | "sol-devnet" | "base-sepolia";
-export type ChainFamily = "solana" | "evm";
+export type ChainId = "sol" | "base" | "sol-devnet" | "base-sepolia" | "near";
+export type ChainFamily = "solana" | "evm" | "near";
 
 export interface ChainInfo {
   id: ChainId;
@@ -48,6 +48,19 @@ const blockscout = (host: string) => ({
   address: (a: string) => `https://${host}/address/${a}`,
   token: (a: string) => `https://${host}/token/${a}`,
 });
+
+const nearblocks = (host: string) => ({
+  tx: (h: string) => `https://${host}/txns/${h}`,
+  address: (a: string) => `https://${host}/address/${a}`,
+  token: (a: string) => `https://${host}/token/${a}`,
+});
+
+/**
+ * NEAR coins are buried on whichever NEAR network the contract runs on, so the
+ * NEAR "chain" follows the deployment rather than being a fixed mainnet or
+ * testnet entry.
+ */
+const NEAR_NETWORK: "mainnet" | "testnet" = process.env.NEXT_PUBLIC_NETWORK === "mainnet" ? "mainnet" : "testnet";
 
 export const CHAINS: Record<ChainId, ChainInfo> = {
   sol: {
@@ -98,13 +111,30 @@ export const CHAINS: Record<ChainId, ChainInfo> = {
     mirrors: "base",
     nativeSymbol: "ETH",
   },
+  near: {
+    id: "near",
+    family: "near",
+    name: "NEAR",
+    shortName: "NEAR",
+    network: NEAR_NETWORK,
+    caip2: `near:${NEAR_NETWORK}`,
+    explorer: nearblocks(NEAR_NETWORK === "mainnet" ? "nearblocks.io" : "testnet.nearblocks.io"),
+    ...(NEAR_NETWORK === "mainnet" ? { dexscreener: "near" } : {}),
+    nativeSymbol: "NEAR",
+  },
 };
 
+/** Chains whose coins are buried by sending them to a derived grave address (Solana and Base). */
 export const MAINNET_CHAINS: ChainId[] = ["sol", "base"];
 export const TESTNET_CHAINS: ChainId[] = ["sol-devnet", "base-sepolia"];
 
 export function isChainId(v: string): v is ChainId {
   return v in CHAINS;
+}
+
+/** A NEAR account id: `token.near`, `deadcoin.bagyard.testnet`, or a 64-hex implicit account. */
+export function isNearAccountId(v: string): boolean {
+  return v.length >= 2 && v.length <= 64 && /^(([a-z\d]+[-_])*[a-z\d]+\.)*([a-z\d]+[-_])*[a-z\d]+$/.test(v);
 }
 
 export function chain(id: ChainId): ChainInfo {
@@ -150,6 +180,14 @@ const NON_BURIABLE: Record<ChainFamily, Set<string>> = {
     "0x4200000000000000000000000000000000000006", // WETH on Base
     "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", // USDC on Base
   ]),
+  near: new Set([
+    "wrap.near", // wNEAR
+    "wrap.testnet",
+    "17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1", // USDC
+    "usdt.tether-token.near", // USDT
+    "a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48.factory.bridge.near", // USDC.e
+    "dac17f958d2ee523a2206206994597c13d831ec7.factory.bridge.near", // USDT.e
+  ]),
 };
 
 export interface TokenRef {
@@ -169,6 +207,12 @@ export function normalizeToken(chainId: string, address: string): TokenRef {
   }
   const info = CHAINS[chainId];
   const raw = address.trim();
+  if (info.family === "near") {
+    const id = raw.toLowerCase();
+    if (!isNearAccountId(id)) throw new TokenIdentityError("Not a NEAR token contract. Enter its account, like token.near.", "INVALID_ADDRESS");
+    if (NON_BURIABLE.near.has(id)) throw new TokenIdentityError("Native and stable assets cannot be buried.", "NATIVE_ASSET");
+    return { chain: chainId, address: id };
+  }
   if (info.family === "solana") {
     if (isEvmAddress(raw)) {
       throw new TokenIdentityError(
@@ -220,6 +264,7 @@ export function parseTokenKey(key: string): TokenRef {
 
 export function caip19(t: TokenRef): string {
   const info = CHAINS[t.chain];
+  if (info.family === "near") return `${info.caip2}/nep141:${t.address}`;
   return info.family === "solana" ? `${info.caip2}/token:${t.address}` : `${info.caip2}/erc20:${t.address}`;
 }
 

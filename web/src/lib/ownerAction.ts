@@ -1,5 +1,5 @@
 import bs58 from "bs58";
-import { CHAINS, type ChainId } from "@/core/chains";
+import { CHAINS, isNearAccountId, type ChainId } from "@/core/chains";
 import { actionMessage, registry } from "@/core/near";
 
 export type OwnerAction = "set_epitaph" | "transfer_grave" | "set_payout_address" | "exhume_bones";
@@ -53,6 +53,11 @@ export function receiverAccountId(input: string): { accountId: string; kind: "so
 /** The contract stores payout addresses canonically; sign that exact form. */
 export function canonicalPayout(chain: ChainId, input: string): string {
   const v = input.trim();
+  if (CHAINS[chain].family === "near") {
+    const id = v.toLowerCase();
+    if (!isNearAccountId(id)) throw new Error("That isn't a NEAR account.");
+    return id;
+  }
   if (CHAINS[chain].family === "solana") {
     const k = solanaKey(v);
     if (!k) throw new Error("That isn't a Solana address.");
@@ -66,6 +71,31 @@ export async function prepareOwnerAction(ownerId: string, action: OwnerAction, g
   const nonce = Number(await registry.nonce(ownerId));
   const message = actionMessage(action, graveId, [[MSG_FIELD[action], value]], nonce);
   return { nonce, message };
+}
+
+/**
+ * What the owner signs to raise a grave into a one-time `recipient` (for
+ * instance a NEAR Intents deposit address). `recipient` must already be in the
+ * contract's canonical form (`canonicalPayout`).
+ */
+export async function prepareRaise(ownerId: string, graveId: number, recipient: string) {
+  const nonce = Number(await registry.nonce(ownerId));
+  return { nonce, message: actionMessage("raise_grave", graveId, [["recipient", recipient]], nonce) };
+}
+
+/**
+ * Where a raise pays by default: the payout address the owner set on this
+ * chain, else the owner's own wallet when it is on this chain's family. Mirrors
+ * the contract's `default_recipient`. Null when the owner must name one.
+ */
+export function defaultRecipient(chain: ChainId, ownerId: string, payoutTo: string | null): string | null {
+  if (payoutTo) return payoutTo;
+  const family = CHAINS[chain].family;
+  if (family === "near") return ownerId;
+  const kind = signerKind(ownerId);
+  if (kind === "solana" && family === "solana") return bs58.encode(Uint8Array.from(ownerId.match(/../g)!.map((h) => parseInt(h, 16))));
+  if (kind === "evm" && family === "evm") return ownerId;
+  return null;
 }
 
 export const encodeSolanaSignature = (sig: Uint8Array) => bs58.encode(sig);

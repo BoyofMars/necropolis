@@ -59,6 +59,7 @@ function solConn(chain: ChainId) {
 /** Grave address: derived offline, then confirmed with the MPC network. Refuses on mismatch. */
 export async function graveAddress(chain: ChainId, path: string): Promise<string> {
   const family = CHAINS[chain].family;
+  if (family === "near") throw new BurialError("A NEAR coin has no derived grave address: it is sent to the contract itself.", "NEAR_COIN");
   const offline = deriveAddress(family, NETWORK, CONTRACT_ID, path);
   const key = await derivedPublicKey(path, family === "solana" ? 1 : 0);
   let mpc: string;
@@ -89,6 +90,7 @@ export async function prepareBurial(input: PrepareInput) {
   const chain = ref.chain;
   const info = CHAINS[chain];
   if (info.network !== NETWORK) throw new BurialError(`Burials on ${info.name} are not open on this deployment.`, "WRONG_NETWORK");
+  if (info.family === "near") throw new BurialError("NEAR coins are buried with ft_transfer_call from a NEAR wallet: use the NEAR burial.", "NEAR_COIN");
   const owner = info.family === "evm" ? input.owner.toLowerCase() : input.owner;
   const amount = BigInt(input.amount);
   if (amount <= 0n) throw new BurialError("Choose an amount to bury.", "ZERO_AMOUNT");

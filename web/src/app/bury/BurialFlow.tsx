@@ -216,7 +216,7 @@ export function BurialFlow() {
               holdings={holdings.data}
               loading={holdings.isLoading}
               error={holdings.error as Error | null}
-              onConnect={() => open(family ?? undefined)}
+              onConnect={() => open(family === "solana" || family === "evm" ? family : undefined)}
               onPick={(chain, token) => router.replace(`/bury?chain=${chain}&token=${token}`)}
               selected={selected}
               pct={pct}
