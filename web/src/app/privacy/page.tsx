@@ -105,8 +105,10 @@ export default function Privacy() {
       <Section id="server" eyebrow="2 · On our server" title="What it sees, and for how long.">
         <p>
           The server has no database and writes nothing to disk. The only logging in our code is for unexpected errors. Our host,
-          Vercel, keeps its own request logs, which include URLs such as <Code>/api/scan?address=…</Code>, for a limited time under its
-          own policy.
+          Vercel, keeps its own request logs, which record URLs, for a limited time under its own policy. So a wallet you scan isn&rsquo;t
+          put in a URL: the scan sends it in the request body, and the scan page keeps it after the <Code>#</Code> in its own address,
+          which browsers never send. The exception is an obituary page, which has the wallet in its path because it&rsquo;s made to be
+          shared.
         </p>
         <Rows
           rows={[
@@ -118,7 +120,7 @@ export default function Privacy() {
             {
               k: "You scan a wallet",
               v: "The wallet address. We read its tokens from a Solana RPC (Jupiter if the RPC is busy) or, for Base, Blockscout (Alchemy as a fallback), then look up each token as above.",
-              note: "Held in memory for under a minute; the result is cached at our CDN for 20 seconds.",
+              note: "Held in memory for under a minute, and not cached at our CDN. The address travels in the request body, so it isn't in the URLs our host logs.",
             },
             {
               k: "You bury a bag",
@@ -219,6 +221,10 @@ export default function Privacy() {
           <li>
             Every token logo goes through <Code>/api/logo</Code>: <Code>TokenGlyph</Code> in{" "}
             <A href={`${SRC}/src/components/ui.tsx`}>ui.tsx</A> sends it there, and <A href={`${SRC}/src/server/logo.ts`}>logo.ts</A> fetches it.
+          </li>
+          <li>
+            A scan only accepts the wallet in a POST body (<A href={`${SRC}/src/app/api/scan/route.ts`}>the scan route</A>), and the scan
+            page reads it from after the <Code>#</Code> (<A href={`${SRC}/src/lib/hashParams.ts`}>hashParams.ts</A>).
           </li>
         </ul>
         <p className="text-sm text-bone-4">
