@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect } from "react";
+import { CashOut } from "@/components/autopsy/CashOut";
 import { DeathScore } from "@/components/autopsy/DeathScore";
 import { LifeChart } from "@/components/autopsy/LifeChart";
 import { Pulse } from "@/components/Pulse";
@@ -315,6 +316,8 @@ export function Autopsy({ chain, address }: { chain: string; address: string }) 
               <p className="mt-3 text-xs text-bone-4">No graves yet. The first burial opens this token&rsquo;s plot and freezes its resurrection terms.</p>
             )}
           </Panel>
+
+          <CashOut chain={p.ref.chain} address={p.ref.address} symbol={p.symbol} />
 
           {/* provenance */}
           <Panel className="p-6">
