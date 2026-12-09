@@ -13,10 +13,10 @@
  *    same way, and then the PumpSwap pool it graduates to.
  */
 import type { ContractChain } from "@/core/near";
-import { NETWORK, isV2Contract, registry } from "@/core/near";
+import { NETWORK, registry } from "@/core/near";
 import { falseDawnObservation, seanceObservation } from "@/core/testnet";
 import { BurialError } from "@/server/burial";
-import { currentMarket, knownPool, observeMarket, readMarketAccounts } from "@/server/market";
+import { observeMarket, plotMarket, readMarketAccounts } from "@/server/market";
 import { body, fail, ok } from "@/server/respond";
 import { revivePool } from "@/server/revive";
 import { callContractRaw, parseEvents } from "@/server/sexton";
@@ -48,18 +48,11 @@ export async function POST(req: Request) {
     const observation = mode === "false-dawn" ? falseDawnObservation(now) : seanceObservation(Number(plot.baseline_mcap_usd), step, now);
 
     const chain = plot.chain as ContractChain;
-    const binding = await registry.poolBinding(plotId);
-    // A bound market (or the pool its bonding curve graduated to), a test
-    // pool, or, on v2, the token's pump.fun market. Base plots have no
-    // MPC-read market.
-    const pool = !chain.startsWith("sol")
-      ? null
-      : binding
-        ? await currentMarket(chain, plot.token, binding.pool)
-        : (knownPool(chain, plot.symbol) ?? ((await isV2Contract()) ? await currentMarket(chain, plot.token, null) : null));
+    // the same choice of market every coroner makes (see `plotMarket`)
+    const pool = await plotMarket(plot);
     if (pool) {
       // Bound and still dead: revive the real pool before the next reading.
-      if (binding && mode === "revive") {
+      if (mode === "revive" && (await registry.poolBinding(plotId))) {
         const { venue, accounts, quoteMint } = await readMarketAccounts(chain, pool, plot.token);
         if (venue !== "PumpCurve" && quoteReserveUsd(accounts[2].data) < REVIVE_TARGET.quoteUsd * 0.9) {
           const r = await revivePool(pool, quoteMint, REVIVE_TARGET);

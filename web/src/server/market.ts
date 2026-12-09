@@ -14,7 +14,7 @@
  * `core/venues.ts`, and waits for a quorum of coroners before it asks.
  */
 import { Connection, PublicKey } from "@solana/web3.js";
-import type { ContractChain } from "@/core/near";
+import { isV2Contract, registry, type ContractChain, type PlotJson } from "@/core/near";
 import { testPool } from "@/core/testnet";
 import {
   PUMP_CURVE_PROGRAM,
@@ -27,7 +27,7 @@ import {
   type Venue,
 } from "@/core/venues";
 import { solanaRpcUrl } from "./providers";
-import { callContractRaw, parseEvents } from "./sexton";
+import { callContractRaw, parseEvents, type ContractCall } from "./sexton";
 
 /** Testnet pools created by scripts/create-test-pool.ts. */
 export const knownPool = (chain: ContractChain, symbol: string) => testPool(chain, symbol);
@@ -93,6 +93,19 @@ export async function currentMarket(chain: ContractChain, token: string, bound: 
   return (await c.getAccountInfo(new PublicKey(pool), "finalized")) ? pool : null;
 }
 
+/**
+ * The market a plot's next reading comes from: its bound market (or the pool
+ * its bonding curve graduated to), a test pool, or, on v2, the token's
+ * pump.fun market. Null for a plot read from a simulated market, and for Base
+ * plots, which have no MPC-read market.
+ */
+export async function plotMarket(plot: Pick<PlotJson, "id" | "chain" | "token" | "symbol">): Promise<string | null> {
+  if (!plot.chain.startsWith("sol")) return null;
+  const binding = await registry.poolBinding(plot.id);
+  if (binding) return currentMarket(plot.chain, plot.token, binding.pool);
+  return knownPool(plot.chain, plot.symbol) ?? ((await isV2Contract()) ? await currentMarket(plot.chain, plot.token, null) : null);
+}
+
 /** Any finalized, successful transaction that touched the market: the MPC request's anchor. */
 async function anchorTx(chain: ContractChain, market: string): Promise<string> {
   const sigs = await conn(chain).getSignaturesForAddress(new PublicKey(market), { limit: 20 }, "finalized");
@@ -118,7 +131,14 @@ export interface MarketObservation {
  * between our read and the MPC network's. `awaiting` means the v2 contract
  * kept the report until more coroners report the same moment.
  */
-export async function observeMarket(plotId: string, chain: ContractChain, token: string, market: string, observation: MarketObservation) {
+export async function observeMarket(
+  plotId: string,
+  chain: ContractChain,
+  token: string,
+  market: string,
+  observation: MarketObservation,
+  call: ContractCall = callContractRaw,
+) {
   let last: { nearTx: string; verified: boolean; awaiting: boolean; events: ReturnType<typeof parseEvents> } | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     const [{ accounts, priceFeed }, anchor] = await Promise.all([readMarketAccounts(chain, market, token), anchorTx(chain, market)]);
@@ -131,11 +151,13 @@ export async function observeMarket(plotId: string, chain: ContractChain, token:
       // v2 only, and only for SOL-quoted markets, which v1 never reads
       ...(priceFeed ? { price_feed: priceFeed } : {}),
     };
-    const res = await callContractRaw("observe_market", args, 300);
+    const res = await call("observe_market", args, 300);
     const events = parseEvents(res.logs);
     if (res.failure) {
       const m = JSON.stringify(res.failure);
-      throw new Error(m.match(/Smart contract panicked: ([^"\\]+)/)?.[1] ?? "NEAR rejected the market reading");
+      const why = m.match(/Smart contract panicked: ([^"\\]+)/)?.[1] ?? "NEAR rejected the market reading";
+      // keep the tx: a timed-out MPC read still ran (and logged) the contract's side
+      throw Object.assign(new Error(why), { nearTx: res.hash });
     }
     last = {
       nearTx: res.hash,
