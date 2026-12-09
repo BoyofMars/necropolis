@@ -378,6 +378,13 @@ export default function Landing() {
               <span className="text-bone-2">What ownership doesn&rsquo;t include: an early exit.</span> Buried coins stay in the grave until
               their plot rises, and nobody can take them out sooner, you included. That&rsquo;s what makes the claim worth holding.
             </p>
+            <p className="mt-3 max-w-3xl text-sm leading-relaxed text-bone-3">
+              <span className="text-bone-2">What we know about you: almost nothing.</span> No account, no cookies, no analytics, no
+              database. Your burials are public on-chain, like any transfer.{" "}
+              <Link href="/privacy" className="text-ember hover:underline">
+                Everything, including what isn&rsquo;t private →
+              </Link>
+            </p>
           </Reveal>
         </div>
       </section>
