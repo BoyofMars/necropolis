@@ -206,7 +206,7 @@ export default function How() {
         <p>
           The coroner is the main trust assumption. A dishonest coroner can make a plot rise early, which pays owners back early and
           sends tithe to the ossuary, or never let it rise; it can mis-appraise weights. It cannot steal buried tokens. Hardening path:
-          multiple independent coroners with on-chain quorum, and observations signed by the MPC network&rsquo;s foreign-chain reads where possible.
+          multiple independent coroners with an on-chain quorum, and observations signed by the MPC network&rsquo;s foreign-chain reads where possible. The quorum runs on NEAR testnet in a v2 contract, with four coroners and three required; this app doesn&rsquo;t use it yet.
         </p>
       </Section>
 
