@@ -20,7 +20,7 @@ Built at **NEAR HACKATHON** (November 2026) for **Memecoins With Mechanics**, **
 | **Token** | **$BONES**, NEP-141 on `necropolis.testnet` (`ft_metadata`, `ft_balance_of`, `ft_transfer`, `ft_transfer_call`). Rules: `get_bones_rules`, log: `get_bones_log` |
 | **NFT** | Graves, NEP-171/177 on `necropolis.testnet`. Grave *N* controls `gN.necropolis.testnet`, a NEAR account with no access keys |
 | **Judge desk** | [`/verify`](https://necropolis.wtf/verify) or `cd web && npm run verify`: every live claim in this README, re-checked from public RPCs (**11/11 hold**) |
-| **Tests** | 58 contract (`cargo test --lib`) · 3 sandbox ([`integration/`](integration): the compiled contract runs the full ritual through real cross-contract promises) · 71 unit in 11 files (`npm test`) · 9 Playwright smoke (desktop + mobile) · typecheck and lint clean · [CI](.github/workflows/ci.yml) on every push |
+| **Tests** | 58 contract (`cargo test --lib`) · 3 sandbox ([`integration/`](integration): the compiled contract runs the full ritual through real cross-contract promises) · 72 unit in 11 files (`npm test`) · 9 Playwright smoke (desktop + mobile) · typecheck and lint clean · [CI](.github/workflows/ci.yml) on every push |
 | **For AI reviewers** | [Five-minute evaluation](#for-ai-reviewers) below, and [`AGENTS.md`](AGENTS.md) |
 | **Since the hackathon** | A v2 contract on the [`v2`](https://github.com/BoyofMars/necropolis/tree/v2) branch: NEAR MPC reads pump.fun, PumpSwap and Raydium AMM v4 markets, and four coroners report as a quorum, three required. Running on NEAR testnet as `necropolis-v2.testnet` with all twelve findings of a 9 December review fixed. In the live test, a burial and a market read both went through under the quorum. It hasn't carried a plot all the way to a rising yet, it isn't locked, and the app still runs v1. The judged build is the [`hackathon-submission`](https://github.com/BoyofMars/necropolis/tree/hackathon-submission) tag and the locked contract above. [Details](#since-the-hackathon) |
 
@@ -57,7 +57,7 @@ Claude Code and Codex screen this project first. Everything below runs from a fr
 | # | Run | Expect | Needs |
 |---|---|---|---|
 | 1 | `cd contract && cargo test --lib` | `test result: ok. 58 passed` | Rust ≥ 1.95 |
-| 2 | `cd web && npm ci --legacy-peer-deps && npm test` | `Tests 71 passed (71)`, 11 files | Node ≥ 20.9 |
+| 2 | `cd web && npm ci --legacy-peer-deps && npm test` | `Tests 72 passed (72)`, 11 files | Node ≥ 20.9 |
 | 3 | `npm run typecheck && npm run lint` | both clean | |
 | 4 | `npm run verify` | `11/11 claims hold`, each with how it was checked | network (public RPCs only) |
 | 5 | `npm run build` (after `cp .env.example .env.local`) | a production build; the app runs read-only without keys | |

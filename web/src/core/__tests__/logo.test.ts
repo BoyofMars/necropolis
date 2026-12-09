@@ -15,6 +15,15 @@ describe("logoSrc: what the browser loads a token logo from", () => {
     expect(logoSrc("ar://txid123")).toBe(proxied("https://arweave.net/txid123"));
   });
 
+  it("asks DexScreener's resizing CDN for 128 px instead of 800", () => {
+    // Live, 2026-12-09: $KEYCAT's 800 px logo is over the 2 MB cap; at 128 px it's a 626 KB WebP.
+    const cms = "https://cdn.dexscreener.com/cms/images/182bb8ca";
+    expect(logoSrc(`${cms}?width=800&height=800&quality=95&format=auto`)).toBe(proxied(`${cms}?width=128&height=128&quality=95&format=auto`));
+    expect(logoSrc(`${cms}?width=800&height=800&quality=95`)).toBe(proxied(`${cms}?width=128&height=128&quality=95&format=auto`));
+    const other = "https://dd.dexscreener.com/ds-data/tokens/solana/x.png?size=lg";
+    expect(logoSrc(other)).toBe(proxied(other));
+  });
+
   it("leaves inline and same-site images alone", () => {
     const data = "data:image/svg+xml;base64,PHN2Zy8+";
     expect(logoSrc(data)).toBe(data);
