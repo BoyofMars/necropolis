@@ -150,6 +150,16 @@ mod tests {
         assert_eq!(required_mcap(&terms, 1_000_000), 5_000_000);
     }
 
+    // Finding 6 (medium) of the v2 review: required_mcap wrapped around.
+    #[test]
+    fn huge_baselines_saturate_instead_of_wrapping() {
+        let terms = Terms::mainnet();
+        // five times this is u64::MAX + 10, which wraps around to 9
+        let wraps = u64::MAX / 5 + 2;
+        assert_eq!(required_mcap(&terms, wraps), u64::MAX);
+        assert_eq!(required_volume(&terms, u64::MAX), u64::MAX / 10);
+    }
+
     #[test]
     fn full_rite_rises_after_window() {
         let terms = Terms::testnet();

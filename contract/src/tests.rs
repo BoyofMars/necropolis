@@ -1262,3 +1262,327 @@ fn only_coroners_appraise() {
     let mut c = contract();
     appraise_as(&mut c, "random.testnet", 3_000, 7, appraisal(1, true));
 }
+
+
+// ------------------------------------------------------ v2 review findings
+//
+// One test (or more) per finding of the review of v2 at e0476d6. Each was
+// written against that code first, where it failed, then the fix made it pass.
+
+const CORONER_D: &str = "coroner-d.testnet";
+/// After the live NGMI pool opened for trading (its open_time is 1_794_319_724).
+const NG: u64 = 1_794_400_000;
+
+/// Write the quorum the way an earlier version of the contract could have
+/// stored it: `set_quorum` now refuses some of these settings.
+fn force_quorum(min_coroners: u8, max_report_age_secs: u32) {
+    raw_set(QUORUM_KEY, &Quorum { min_coroners, max_report_age_secs });
+}
+
+/// The NGMI plot on the devnet CPMM with tUSDC, watched by four coroners.
+fn ngmi_plot() -> (Contract, String) {
+    let mut c = contract();
+    ctx("necropolis.testnet", NG);
+    c.inter(pending(NGMI, SOL_OWNER_A, 1, 1_000_000, 50_000_000, true));
+    ctx("owner.testnet", NG + 10);
+    c.set_market_config(MarketConfig {
+        venues: vec![VenueProgram { venue: Venue::RaydiumCpmm, program: DEVNET_CPMM.into() }],
+        stable_mints: vec![StableMint { mint: TUSDC.into(), decimals: 6 }],
+        sol_usd: None,
+    });
+    c.add_coroner(acc(CORONERS[1]));
+    c.add_coroner(acc(CORONERS[2]));
+    c.add_coroner(acc(CORONER_D));
+    (c, plot_id(Chain::SolDevnet, NGMI))
+}
+
+/// The live NGMI pool's accounts, with the pool's open time moved to `open_time`.
+fn ngmi_accounts_opening_at(open_time: u64) -> (String, Vec<AccountSnapshot>) {
+    let (anchor, mut accounts) = live_accounts();
+    accounts[0].data.0[373..381].copy_from_slice(&open_time.to_le_bytes());
+    (anchor, accounts)
+}
+
+// Finding 1 (high): a completing coroner could bind any pool, forever.
+
+#[test]
+#[should_panic(expected = "has not opened")]
+fn a_pool_that_has_not_opened_cannot_be_bound() {
+    let (c, pid) = ngmi_plot();
+    ctx(CORONERS[0], NG + 20);
+    let (anchor, accounts) = ngmi_accounts_opening_at(NG + 3_600);
+    c.prepare_market(&pid, alive(NG + 20), NGMI_POOL.into(), anchor, accounts, None);
+}
+
+#[test]
+#[should_panic(expected = "name this pool")]
+fn one_coroner_cannot_bind_a_pool_the_others_did_not_name() {
+    let (mut c, pid) = ngmi_plot();
+    force_quorum(2, 90);
+    ctx(CORONERS[1], NG + 15);
+    c.report_vitals(pid.clone(), alive(NG + 15));
+    // the second report completes the quorum, and would bind the pool its coroner alone chose
+    let (anchor, accounts) = live_accounts();
+    ctx(CORONERS[0], NG + 20);
+    let _ = c.observe_market(pid, alive(NG + 20), NGMI_POOL.into(), anchor, accounts, None);
+}
+
+#[test]
+fn a_quorum_can_move_a_plot_to_another_pool() {
+    let (mut c, pid) = ngmi_plot();
+    let (anchor, accounts) = live_accounts();
+    ctx(CORONERS[0], NG + 20);
+    let (_, o, binding, reading) = c.prepare_market(&pid, alive(NG + 20), NGMI_POOL.into(), anchor.clone(), accounts.clone(), None);
+    ctx("necropolis.testnet", NG + 30);
+    verified(&mut c, &pid, o, binding, reading).unwrap();
+    // the coin now trades in another pool (the same accounts, under another address)
+    ctx(CORONERS[0], NG + 200);
+    let (_, o, binding, reading) = c.prepare_market(&pid, alive(NG + 200), SOL_OWNER_B.into(), anchor, accounts, None);
+    assert_eq!(binding.migrated_from.as_deref(), Some(NGMI_POOL));
+    ctx("necropolis.testnet", NG + 210);
+    verified(&mut c, &pid, o, binding, reading).unwrap();
+    assert_eq!(c.get_pool_binding(pid).unwrap().pool, SOL_OWNER_B);
+}
+
+// Finding 2 (high): one liar could strand Solana graves through `decimals`.
+
+/// A grave's SPL token account: `amount` of `mint`, owned by `grave`, initialised, no delegate.
+fn spl_account_hex(mint: &str, grave: &str, amount: u64) -> String {
+    let mut d = vec![0u8; 165];
+    d[0..32].copy_from_slice(&solana::b58(mint).unwrap());
+    d[32..64].copy_from_slice(&solana::b58(grave).unwrap());
+    d[64..72].copy_from_slice(&amount.to_le_bytes());
+    d[108] = 1;
+    hex::encode(d)
+}
+
+#[test]
+fn a_lying_appraiser_cannot_set_a_graves_decimals() {
+    let (mut c, _) = quorum_plot(2);
+    force_quorum(2, 600);
+    // in this test the MPC network derives SOL_OWNER_B as the grave's address
+    let grave = SOL_OWNER_B;
+    let (mut args, path) = burial(7, 50_000_000);
+    args.deposit = DepositProof::Solana {
+        tx_signature: bs58::encode([7u8; 64]).into_string(),
+        token_account: MINT_DEAD.into(),
+        account_program: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA".into(),
+        account_data_hex: spl_account_hex(MINT_OTHER, grave, 1_000),
+    };
+    let mut lie = appraisal(50_000_000, true);
+    lie.decimals = 0;
+    appraise_as(&mut c, CORONERS[1], 3_000, 7, lie);
+    ctx(CORONERS[0], 3_010);
+    assert!(matches!(c.bury(args), PromiseOrValue::Promise(_)));
+    ctx("necropolis.testnet", 3_020);
+    let _ = c.on_grave_address(path.clone(), Ok(format!("ed25519:{}", grave)));
+    let expected = c.get_pending(path.clone()).unwrap().expected_hash.unwrap();
+    ctx("necropolis.testnet", 3_030);
+    let id = c.on_deposit_verified(path, Ok(json!({ "payload_hash": expected }))).expect("the deposit is verified");
+    assert_eq!(c.get_grave(id).unwrap().decimals, 6, "decimals come from the mint, not from the appraisers");
+    assert_eq!(c.get_plot(plot_id(Chain::SolDevnet, MINT_OTHER)).unwrap().decimals, 6);
+}
+
+// Finding 3 (high): with a quorum of two, one liar vetoes every rising.
+
+#[test]
+#[should_panic(expected = "a quorum of two")]
+fn a_quorum_of_two_is_refused() {
+    let (mut c, _) = quorum_plot(1);
+    ctx("owner.testnet", 3_000);
+    c.set_quorum(Quorum { min_coroners: 2, max_report_age_secs: 90 });
+}
+
+#[test]
+#[should_panic(expected = "too few coroners for this quorum")]
+fn a_quorum_needs_room_for_a_silent_coroner() {
+    let (mut c, _) = quorum_plot(1);
+    ctx("owner.testnet", 3_000);
+    // three of three: one coroner who stays silent stops everything
+    c.set_quorum(Quorum { min_coroners: 3, max_report_age_secs: 90 });
+}
+
+#[test]
+#[should_panic(expected = "out of range")]
+fn an_absurd_plot_baseline_is_refused() {
+    let (mut c, _) = quorum_plot(1);
+    let mut a = appraisal(50_000_000, true);
+    a.plot.as_mut().unwrap().peak_daily_volume_usd = U64(u64::MAX);
+    appraise_as(&mut c, CORONERS[1], 3_000, 7, a);
+}
+
+// Finding 4 (medium-high): the completer could throw away honest reports.
+
+#[test]
+fn a_failed_mpc_read_keeps_every_report() {
+    let (mut c, pid) = ngmi_plot();
+    force_quorum(2, 90);
+    ctx(CORONERS[1], NG + 15);
+    c.report_vitals(pid.clone(), alive(NG + 15));
+    let (anchor, accounts) = live_accounts();
+    ctx(CORONERS[0], NG + 20);
+    let r = c.observe_market(pid.clone(), alive(NG + 20), NGMI_POOL.into(), anchor.clone(), accounts.clone(), None);
+    assert!(matches!(r, PromiseOrValue::Promise(_)), "the quorum is met, so the MPC network is asked");
+    // the MPC network times out
+    let (_, o, binding, reading) = c.prepare_market(&pid, alive(NG + 20), NGMI_POOL.into(), anchor, accounts, None);
+    ctx("necropolis.testnet", NG + 140);
+    assert!(c.on_market_verified(pid.clone(), o, binding, reading, Err(PromiseError::Failed)).is_none());
+    assert_eq!(c.get_vitals_reports(pid).len(), 2, "both reports wait for the next attempt");
+}
+
+// Finding 5 (medium): the completer chose the combined timestamp.
+
+#[test]
+fn the_completer_cannot_choose_the_moment() {
+    let (mut c, pid) = quorum_plot(3);
+    observe_as(&mut c, CORONERS[0], &pid, alive(10_000));
+    observe_as(&mut c, CORONERS[1], &pid, alive(10_010));
+    // the third coroner stamps its report as late as the clock allows
+    ctx(CORONERS[2], 10_020);
+    let s = c.observe(pid, alive(10_080));
+    assert_eq!(s, PlotState::Stirring { since: U64(10_010), last_at: U64(10_010), count: 1, false_dawns: 0 });
+}
+
+#[test]
+#[should_panic(expected = "well inside the rite's gap")]
+fn the_report_window_stays_well_inside_the_rites_gap() {
+    let (mut c, _) = quorum_plot(1);
+    ctx("owner.testnet", 3_000);
+    c.add_coroner(acc(CORONER_D));
+    // testnet terms allow 180 s between readings; a 600 s window lets old reports pass as new ones
+    c.set_quorum(Quorum { min_coroners: 3, max_report_age_secs: 600 });
+}
+
+// Finding 7 (medium): the rising looped over every grave of the plot.
+
+/// Gas used by the reading that makes a plot rise while `graves` of its graves hold BONES.
+fn rising_gas(graves: u32) -> u64 {
+    let mut c = contract();
+    ctx("owner.testnet", 1_500);
+    c.bones_genesis();
+    for n in 0..graves {
+        ctx("necropolis.testnet", 2_000 + n as u64);
+        c.inter(pending(MINT_DEAD, SOL_OWNER_A, n, 1_000, 1_000_000, n == 0));
+    }
+    // a grave in another plot keeps BONES in supply after the rising
+    ctx("necropolis.testnet", 3_000);
+    c.inter(pending(MINT_OTHER, SOL_OWNER_B, 0, 1_000, 1_000_000, true));
+    let pid = plot_id(Chain::SolDevnet, MINT_DEAD);
+    for t in [10_000, 10_150, 10_300] {
+        ctx("coroner.testnet", t);
+        c.observe(pid.clone(), alive(t));
+    }
+    ctx("coroner.testnet", 10_400);
+    let before = env::used_gas().as_gas();
+    let s = c.observe(pid, alive(10_400));
+    assert!(matches!(s, PlotState::Risen { .. }));
+    env::used_gas().as_gas() - before
+}
+
+#[test]
+fn a_rising_costs_the_same_however_many_graves_hold_bones() {
+    let (few, many) = (rising_gas(1), rising_gas(60));
+    assert!(few > 0, "the test VM counts gas");
+    assert!(many < few + 10_000_000_000_000, "60 BONES graves cost {} gas more than one", many.saturating_sub(few));
+}
+
+// Finding 8 (medium): appraisals could fill the contract's storage.
+
+#[test]
+#[should_panic(expected = "too long")]
+fn appraisal_labels_are_capped() {
+    let (mut c, _) = quorum_plot(1);
+    let mut a = appraisal(50_000_000, true);
+    a.name = "x".repeat(10_000);
+    appraise_as(&mut c, CORONERS[1], 3_000, 7, a);
+}
+
+#[test]
+#[should_panic(expected = "too many burials waiting")]
+fn a_coroner_cannot_keep_endless_appraisals_waiting() {
+    let (mut c, _) = quorum_plot(1);
+    for nonce in 0..=32u32 {
+        appraise_as(&mut c, CORONERS[1], 3_000 + nonce as u64, nonce, appraisal(1, true));
+    }
+}
+
+#[test]
+fn a_removed_coroners_appraisals_are_deleted() {
+    let (mut c, _) = quorum_plot(1);
+    appraise_as(&mut c, CORONERS[2], 3_000, 7, appraisal(1, true));
+    let key = appraisal_key(&grave_path(Chain::SolDevnet, MINT_OTHER, SOL_OWNER_A, 7), &acc(CORONERS[2]));
+    assert!(env::storage_has_key(&key));
+    ctx("owner.testnet", 3_010);
+    c.remove_coroner(acc(CORONERS[2]));
+    assert!(!env::storage_has_key(&key), "its appraisal no longer takes storage");
+}
+
+// Finding 9 (low): per-field medians could pass a market no coroner saw.
+
+#[test]
+fn no_market_passes_that_no_coroner_saw() {
+    let (mut c, pid) = quorum_plot(3);
+    let mut thin = alive(10_000);
+    thin.liquidity_usd = U64(10_000);
+    let mut quiet = alive(10_005);
+    quiet.volume_24h_usd = U64(1_000);
+    let mut lonely = alive(10_010);
+    lonely.traders_24h = 10;
+    observe_as(&mut c, CORONERS[0], &pid, thin);
+    observe_as(&mut c, CORONERS[1], &pid, quiet);
+    let s = observe_as(&mut c, CORONERS[2], &pid, lonely);
+    assert!(matches!(s, PlotState::Resting { .. }), "every coroner saw a dead market: {:?}", s);
+}
+
+// Finding 10 (low): the completer chose the Pyth account.
+
+#[test]
+#[should_panic(expected = "sponsored SOL/USD")]
+fn only_the_sponsored_pyth_account_prices_sol() {
+    let pool = market::tests::fixture("pumpswap_sol");
+    let (c, pid) = mainnet_market_plot(&b58(&pool[3].key));
+    ctx("coroner.testnet", PYTH_AT + 30);
+    let (accounts, _) = with_pyth(&pool);
+    // the same price update, posted to an account the completer chose
+    c.prepare_market(&pid, alive(PYTH_AT + 30), b58(&pool[0].key), anchor(), accounts, Some(SOL_OWNER_B.into()));
+}
+
+// Finding 11 (low): market cap used a supply the token's authority can still change.
+
+#[test]
+#[should_panic(expected = "mint authority")]
+fn a_mainnet_token_that_can_still_be_minted_is_refused() {
+    let pool = market::tests::fixture("pumpswap_sol");
+    let mint = b58(&pool[3].key);
+    let mut c = contract();
+    ctx("necropolis.testnet", PYTH_AT - 100);
+    let mut p = pending(&mint, SOL_OWNER_A, 1, 1_000_000, 50_000_000, true);
+    p.args.chain = Chain::Sol;
+    c.inter(p);
+    ctx("owner.testnet", PYTH_AT - 90);
+    c.set_market_config(default_market_config(Network::Mainnet));
+    ctx("coroner.testnet", PYTH_AT + 30);
+    let (mut accounts, pyth) = with_pyth(&pool);
+    // the mint still names an authority that can print more supply
+    accounts[3].data.0[0] = 1;
+    accounts[3].data.0[4..36].copy_from_slice(&[9u8; 32]);
+    c.prepare_market(&plot_id(Chain::Sol, &mint), alive(PYTH_AT + 30), b58(&pool[0].key), anchor(), accounts, Some(pyth));
+}
+
+// Finding 12 (low): owner changes applied to reports already waiting.
+
+#[test]
+fn reports_filed_before_an_owner_change_do_not_count() {
+    let (mut c, pid) = quorum_plot(1);
+    ctx("owner.testnet", 3_000);
+    c.add_coroner(acc(CORONER_D));
+    c.set_quorum(Quorum { min_coroners: 3, max_report_age_secs: 90 });
+    observe_as(&mut c, CORONERS[0], &pid, alive(10_000));
+    observe_as(&mut c, CORONERS[1], &pid, alive(10_010));
+    // the owner changes the coroners while those two reports wait
+    ctx("owner.testnet", 10_015);
+    c.add_coroner(acc("coroner-e.testnet"));
+    let s = observe_as(&mut c, CORONERS[2], &pid, alive(10_020));
+    assert_eq!(s, UNTOUCHED, "the two earlier reports were filed under other coroners");
+    assert_eq!(c.get_vitals_reports(pid).len(), 1);
+}
