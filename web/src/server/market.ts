@@ -9,6 +9,7 @@
  * pool traded in between, or the copies were wrong), nothing is applied.
  */
 import { Connection, PublicKey } from "@solana/web3.js";
+import { marketAnchor } from "@/core/foreignTx";
 import type { ContractChain } from "@/core/near";
 import { testPool } from "@/core/testnet";
 import { solanaRpcUrl } from "./providers";
@@ -47,12 +48,11 @@ export async function readPoolAccounts(chain: ContractChain, pool: string, token
   };
 }
 
-/** Any finalized, successful transaction that touched the pool: the MPC request's anchor. */
+/** The MPC request's anchor: a transaction finalized in the last minute, the pool's own if it has one. */
 async function anchorTx(chain: ContractChain, pool: string): Promise<string> {
-  const sigs = await conn(chain).getSignaturesForAddress(new PublicKey(pool), { limit: 20 }, "finalized");
-  const ok = sigs.find((s) => !s.err);
-  if (!ok) throw new Error("no finalized transaction touches this pool yet");
-  return ok.signature;
+  const c = conn(chain);
+  const recent = (address: string) => c.getSignaturesForAddress(new PublicKey(address), { limit: 20 }, "finalized");
+  return marketAnchor(await c.getSlot("finalized"), pool, recent);
 }
 
 export interface MarketObservation {
