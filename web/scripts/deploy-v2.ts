@@ -28,7 +28,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { Account, actions, type KeyPairString } from "near-api-js";
+import { Account, actions, baseEncode, type KeyPairString } from "near-api-js";
 
 const RPC = process.env.NEAR_RPC_URL ?? "https://rpc.testnet.fastnear.com";
 const EXPLORER = "https://testnet.nearblocks.io/txns/";
@@ -70,7 +70,7 @@ interface AccountView {
 const viewAccount = (id: string) => rpc<AccountView>("query", { request_type: "view_account", finality: "final", account_id: id });
 
 async function view<T>(contract: string, method: string, args: object = {}): Promise<T> {
-  const r = await rpc<{ result: number[] }>("query", {
+  const r = await rpc<{ result?: number[]; error?: string }>("query", {
     request_type: "call_function",
     finality: "final",
     account_id: contract,
@@ -78,7 +78,21 @@ async function view<T>(contract: string, method: string, args: object = {}): Pro
     args_base64: Buffer.from(JSON.stringify(args)).toString("base64"),
   });
   if (!r) throw new Error(`${contract} does not exist`);
+  if (!r.result) throw new Error(`${contract}.${method}: ${r.error ?? "no result"}`);
   return JSON.parse(Buffer.from(r.result).toString()) as T;
+}
+
+/** Views read the final block, a few blocks behind a transaction that just executed. */
+async function untilFinal<T>(read: () => Promise<T>, done: (v: T) => boolean = () => true): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      const v = await read();
+      if (done(v) || i >= 15) return v;
+    } catch (e) {
+      if (i >= 15) throw e;
+    }
+    await new Promise((r) => setTimeout(r, 2_000));
+  }
 }
 
 const near = (yocto: bigint) => `${(Number(yocto / 10n ** 20n) / 10_000).toFixed(4)} NEAR`;
@@ -139,19 +153,24 @@ async function main() {
         `    near account create-account sponsor-by-faucet-service ${id} autogenerate-new-keypair save-to-legacy-keychain network-config testnet create`,
     );
   }
-  const need = (BigInt(acc?.storage_usage ?? 0) + BigInt(code.length) + HEADROOM_BYTES) * YOCTO_PER_BYTE + GAS_RESERVE;
+  // An account already running this exact code, initialised by this script, only needs steps 2 and 3.
+  let deployed = false;
+  if (acc && acc.code_hash !== EMPTY_CODE) {
+    const running = await view<{ owner_id: string; mpc_signer: string }>(id, "get_config").catch(() => null);
+    if (!running) {
+      console.log(`Code:        ${acc.code_hash} (uninitialised; it will be replaced)`);
+    } else if (acc.code_hash === baseEncode(createHash("sha256").update(code).digest()) && running.owner_id === owner && running.mpc_signer === MPC_SIGNER) {
+      deployed = true;
+      console.log(`Code:        ${acc.code_hash} (this wasm, initialised: only steps 2 and 3 remain)`);
+    } else {
+      problems.push(`${id} already runs an initialised contract (code ${acc.code_hash}). Not redeploying.`);
+    }
+  }
   if (acc) {
     const have = BigInt(acc.amount);
+    const need = (BigInt(acc.storage_usage) + (deployed ? 0n : BigInt(code.length)) + HEADROOM_BYTES) * YOCTO_PER_BYTE + GAS_RESERVE;
     console.log(`Balance:     ${near(have)} (needs at least ${near(need)}: code storage, state headroom and gas)`);
     if (have < need) problems.push(`${id} holds ${near(have)}; it needs at least ${near(need)}.`);
-    if (acc.code_hash !== EMPTY_CODE) {
-      const initialised = await view(id, "get_config").then(
-        () => true,
-        () => false,
-      );
-      if (initialised) problems.push(`${id} already runs an initialised contract (code ${acc.code_hash}). Not redeploying.`);
-      else console.log(`Code:        ${acc.code_hash} (uninitialised; it will be replaced)`);
-    }
   }
 
   // The key
@@ -184,7 +203,11 @@ async function main() {
   console.log(`Wasm:        ${path}`);
   console.log(`             ${code.length.toLocaleString()} bytes, ${near(BigInt(code.length) * YOCTO_PER_BYTE)} of storage, sha256 ${sha}`);
   console.log(`\nPlan:`);
-  console.log(`  1. one transaction to ${id}: deploy the code, then new(${JSON.stringify(init)})${quorum ? `, then set_quorum(${quorum} of ${coroners.length}, 600 s)` : ""}`);
+  console.log(
+    deployed
+      ? `  1. (done: ${id} already runs this code)`
+      : `  1. one transaction to ${id}: deploy the code, then new(${JSON.stringify(init)})${quorum ? `, then set_quorum(${quorum} of ${coroners.length}, 600 s)` : ""}`,
+  );
   console.log(
     owner === id
       ? `  2. set_market_config: the testnet defaults (every venue, Pyth SOL/USD) plus stablecoins ${stables.map((s) => `${s.mint}:${s.decimals}`).join(", ") || "none"}`
@@ -207,10 +230,14 @@ async function main() {
     actions.functionCall("new", init, 50n * TGAS, 0n),
     ...(quorum ? [actions.functionCall("set_quorum", { quorum: { min_coroners: quorum, max_report_age_secs: 600 } }, 20n * TGAS, 0n)] : []),
   ];
-  console.log(`\n1. Deployed and initialised: ${txUrl(await account.signAndSendTransaction({ receiverId: id, actions: deploy }))}`);
+  if (!deployed) {
+    console.log(`\n1. Deployed and initialised: ${txUrl(await account.signAndSendTransaction({ receiverId: id, actions: deploy }))}`);
+  } else if (quorum) {
+    console.log(`\n1. Quorum set: ${txUrl(await account.signAndSendTransaction({ receiverId: id, actions: deploy.slice(2) }))}`);
+  }
 
   if (owner === id && stables.length) {
-    const defaults = await view<{ venues: unknown[]; stable_mints: unknown[]; sol_usd: unknown }>(id, "get_market_config");
+    const defaults = await untilFinal(() => view<{ venues: unknown[]; stable_mints: unknown[]; sol_usd: unknown }>(id, "get_market_config"));
     const config = { ...defaults, stable_mints: stables };
     const r = await account.signAndSendTransaction({ receiverId: id, actions: [actions.functionCall("set_market_config", { config }, 30n * TGAS, 0n)] });
     console.log(`2. Stablecoins allowlisted: ${txUrl(r)}`);
@@ -219,17 +246,20 @@ async function main() {
   const ossuaries = ["sol-devnet", "base-sepolia"].map((chain) => actions.functionCall("prepare_ossuary", { chain }, 60n * TGAS, 0n));
   console.log(`3. Ossuaries requested: ${txUrl(await account.signAndSendTransaction({ receiverId: id, actions: ossuaries }))}`);
 
-  await new Promise((r) => setTimeout(r, 4_000));
-  const [config, readCoroners, readQuorum, market] = await Promise.all([
+  const ossuary = (chain: string) => untilFinal(() => view<string | null>(id, "get_ossuary", { chain }), (a) => a !== null);
+  const [config, readCoroners, readQuorum, market, sol, base] = await Promise.all([
     view<{ owner_id: string; mpc_signer: string }>(id, "get_config"),
     view<string[]>(id, "get_coroners"),
     view<{ min_coroners: number; max_report_age_secs: number }>(id, "get_quorum"),
-    view<{ venues: { venue: string }[]; stable_mints: { mint: string }[] }>(id, "get_market_config"),
+    untilFinal(() => view<{ venues: { venue: string }[]; stable_mints: { mint: string }[] }>(id, "get_market_config"), (m) => m.stable_mints.length === stables.length),
+    ossuary("sol-devnet"),
+    ossuary("base-sepolia"),
   ]);
   console.log(`\nOn chain: owner ${config.owner_id}, MPC ${config.mpc_signer}, coroners ${readCoroners.join(", ")}`);
   console.log(`          quorum ${readQuorum.min_coroners} (${readQuorum.max_report_age_secs} s), venues ${market.venues.map((v) => v.venue).join(", ")}`);
   console.log(`          stablecoins ${market.stable_mints.map((s) => s.mint).join(", ") || "none"}`);
-  for (const chain of ["sol-devnet", "base-sepolia"]) console.log(`          ossuary ${chain}: ${(await view<string | null>(id, "get_ossuary", { chain })) ?? "pending"}`);
+  console.log(`          ossuary sol-devnet: ${sol ?? "pending"}`);
+  console.log(`          ossuary base-sepolia: ${base ?? "pending"}`);
   console.log(`\nFor a v2 build of the web app: NEXT_PUBLIC_CONTRACT_ID=${id} (with NEXT_PUBLIC_NETWORK=testnet).`);
   console.log(`The sexton (${coroners[0]}) is a coroner on both contracts; it needs no change.`);
 }
