@@ -201,7 +201,7 @@ export function BurialFlow() {
       {NETWORK === "testnet" && (
         <div className="mt-6">
           <Notice tone="warn">
-            Testnet: burials run on Solana devnet and Base Sepolia with real NEAR testnet verification. Need a dead bag?{" "}
+            Testnet: burials run on Solana devnet with real NEAR testnet verification. Need a dead bag?{" "}
             <TestBagFaucet />
           </Notice>
         </div>

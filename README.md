@@ -16,7 +16,7 @@ Built at **NEAR HACKATHON** (November 2026) for **Memecoins With Mechanics**, **
 | **Demo video** | **[110-second demo on X](https://x.com/theboyofmars/status/2121242115124392330)**: a real burial on production, then why NEAR. Made in code: [`video/`](video) |
 | **Contract** | [`necropolis.testnet`](https://testnet.nearblocks.io/address/necropolis.testnet) (NEAR testnet). **Locked:** the account has no access keys ([DeleteKey tx](https://testnet.nearblocks.io/txns/BGqCS9F98vw8BzBfBxdy2asoB4Bpt6TSzmiBF9QdBkUB)), so nobody, us included, can change its code or its settings |
 | **MPC signer** | [`v1.signer-prod.testnet`](https://testnet.nearblocks.io/address/v1.signer-prod.testnet) (Chain Signatures + foreign-chain verification) |
-| **Origin chains** | Solana devnet, Base Sepolia (mainnet chains are coded but closed until an audit) |
+| **Origin chains** | Solana devnet. Base is built and tested against a live MPC attestation, but no Base burial has run on testnet ([why](#honest-limits)). Mainnet chains are coded but closed until an audit |
 | **Token** | **$BONES**, NEP-141 on `necropolis.testnet` (`ft_metadata`, `ft_balance_of`, `ft_transfer`, `ft_transfer_call`). Rules: `get_bones_rules`, log: `get_bones_log` |
 | **NFT** | Graves, NEP-171/177 on `necropolis.testnet`. Grave *N* controls `gN.necropolis.testnet`, a NEAR account with no access keys |
 | **Judge desk** | [`/verify`](https://necropolis.wtf/verify) or `cd web && npm run verify`: every live claim in this README, re-checked from public RPCs (**11/11 hold**) |
@@ -378,7 +378,7 @@ What's left on the coroner's word is volume and trader counts, which aren't acco
 | Real | Simulated |
 |---|---|
 | NEAR contract, MPC address derivation, MPC foreign-tx verification, MPC payout signatures | Market data for most **testnet test bags** (devnet tokens have no DEX market). Each has a labelled, deterministic life story |
-| Solana devnet / Base Sepolia transfers, grave NFTs, events | The testnet **Séance**: a coroner feeds simulated recovery vitals so the rite runs on compressed timers. The contract still applies every rule |
+| Solana devnet transfers, grave NFTs, events | The testnet **Séance**: a coroner feeds simulated recovery vitals so the rite runs on compressed timers. The contract still applies every rule |
 | **$NGMI's market**: a real Raydium CPMM pool on devnet against tUSDC. Its liquidity, price and market cap are read by NEAR MPC, and its revival is real buys and deposits | $NGMI's volume and trader counts during the séance. tUSDC is a devnet stablecoin priced at $1 |
 | Mainnet data for autopsies, the wallet scanner and the register (DexScreener, Jupiter, GeckoTerminal, RugCheck, honeypot.is) | — |
 
@@ -386,12 +386,12 @@ What's left on the coroner's word is volume and trader counts, which aren't acco
 
 What this is not yet, in one place. Each item is also stated where it applies.
 
-- **Testnet only.** Solana devnet, Base Sepolia and NEAR testnet. Mainnet chains are coded but closed; a mainnet launch would be a fresh, audited deployment, not this contract.
+- **Testnet only.** Solana devnet and NEAR testnet; the Base path is built but hasn't run on testnet (below). Mainnet chains are coded but closed; a mainnet launch would be a fresh, audited deployment, not this contract.
 - **The rite's timers are compressed on testnet:** a 6-minute window instead of 14 days, so a rising can be shown end to end. The thresholds are the same.
 - **Most testnet market data is simulated.** Devnet tokens have no real markets, so test bags have labelled, deterministic life stories, and the séance feeds recovery vitals. $NGMI's liquidity and market cap are real: a Raydium devnet pool read by NEAR MPC. Mainnet data drives `/scan`, the autopsies and the register. See [What is real and what is simulated](#what-is-real-and-what-is-simulated-testnet).
 - **The coroner is still trusted for some things:** appraising a burial's value, and volume and trader counts. NEAR MPC reads deposits, liquidity, price and market cap. The coroner can stall a rising or mis-appraise weight; it can't move tokens or mint a grave without a real deposit. The fix is several independent coroners with an on-chain quorum. The `v2` branch builds it, and it runs on NEAR testnet as `necropolis-v2.testnet`, but it doesn't yet survive a dishonest coroner ([Since the hackathon](#since-the-hackathon)).
 - **The contract is locked, which cuts both ways.** Nobody can change it, so no bug found from now on can be fixed here, the coroner list is frozen at `necropolis-sexton.testnet`, and upkeep can no longer be claimed by anyone.
-- **The Base path is built but not live on testnet:** the contract verifies Base deposits (ERC-20 `Transfer` logs read by MPC; `matches_live_mpc_base_sepolia_vector` replays a real attestation) and builds EIP-1559 payouts, but the relayer's Base Sepolia wallet has no ETH, so no Base test bags are deployed and no Base burial has run end to end. Solana and the throwaway wallet work.
+- **The Base path is built but not live on testnet:** the contract verifies Base deposits (ERC-20 `Transfer` logs read by MPC; `matches_live_mpc_base_sepolia_vector` replays a real attestation) and builds EIP-1559 payouts, but the relayer's Base Sepolia wallet has no ETH, so no Base test bags are deployed and no Base burial has run end to end. The testnet proof runs on Solana devnet, which works with the throwaway wallet.
 - **Known edge cases,** documented under [Sybil limits & failure cases](#sybil-limits--failure-cases): a Solana ossuary claim that's lost after landing needs a coroner attestation to re-sign; busy pools can need a retried MPC reading; graves dug before the accounts upgrade minted their BONES to the burier.
 - **The crypt is gated by our server's signature check;** the data inside it is public on-chain anyway.
 - **Built with AI:** Claude Code wrote the code under the owner's direction (see [Disclosure](#disclosure)).
@@ -526,7 +526,7 @@ AGENTS.md   five-minute evaluation for coding agents
 - ✅ **Locked:** `necropolis.testnet` has no access keys, so its code, coroners and settings can't change ([DeleteKey tx](https://testnet.nearblocks.io/txns/BGqCS9F98vw8BzBfBxdy2asoB4Bpt6TSzmiBF9QdBkUB), [`lock-contract.ts`](web/scripts/lock-contract.ts)).
 - ✅ **$BONES in the open:** `/bones` with `get_bones_rules` (no setters) and `get_bones_log` (every mint and burn).
 - ✅ Tests: 58 contract (incl. three live MPC vectors, the $BONES economics and the sale-mid-payout cases), 3 sandbox (the compiled contract through the full ritual, forged deposits and a sale mid-payout, in CI), 36 unit, 9 Playwright smoke (desktop + mobile); typecheck and lint clean. All re-run from a fresh clone on 2026-11-13.
-- ⏳ Base Sepolia end-to-end run: waiting on Sepolia ETH for the Sexton, to deploy Base test bags and relay a burial. The code path is built, typechecked and tested against a live MPC attestation of a Base Sepolia transfer.
+- ➖ Base Sepolia end-to-end run: not on testnet. The testnet proof runs on Solana devnet. The Base code path is built, typechecked and tested against a live MPC attestation of a Base Sepolia transfer.
 - ✅ Hosted at https://necropolis.wtf (Vercel), and still at https://necropolis-wine.vercel.app, where the locked contract's NFT `base_uri` points. A second real burial ran against production: Grave Nº 000001 ($COPIUM) minted 20.7 s after signing ([NEAR tx](https://testnet.nearblocks.io/txns/8XY71n79EGuB3XkkdsNK19ijaE7X1DFc6aw4jCoPUv3s)). Grave NFTs resolve their live art via `base_uri` → `/api/grave/<id>/image.svg`.
 - Mainnet is intentionally closed until the contract is audited.
 

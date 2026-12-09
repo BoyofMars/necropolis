@@ -34,7 +34,7 @@ export function VerifyView() {
       <div className="eyebrow">Judge desk</div>
       <h1 className="mt-2 font-display text-5xl leading-none text-bone sm:text-6xl">Don&rsquo;t trust us.</h1>
       <p className="mt-4 max-w-2xl text-lg text-bone-2">
-        Every live claim in the README, re-checked right now by your browser from NEAR, Solana devnet and Base Sepolia. Addresses are re-derived
+        Every live claim in the README, re-checked right now by your browser from NEAR and Solana devnet. Addresses are re-derived
         offline. Nothing on this page asks our server anything.
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-3">

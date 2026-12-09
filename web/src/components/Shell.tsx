@@ -58,7 +58,7 @@ export function Header() {
           {NETWORK === "testnet" && (
             <span
               className="hidden rounded-full border border-fading/40 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-fading sm:inline"
-              title="Burials run on Solana devnet, Base Sepolia and NEAR testnet"
+              title="Burials run on Solana devnet, verified on NEAR testnet"
             >
               Testnet
             </span>
