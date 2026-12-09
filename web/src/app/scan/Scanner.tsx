@@ -2,15 +2,16 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
 import { StepLoader } from "@/components/StepLoader";
 import { Button, CONDITION_STYLE, ConditionTag, Notice, TokenGlyph, cx } from "@/components/ui";
 import { CHAINS, detectFamily, shortAddress, type ChainId } from "@/core/chains";
 import type { Condition } from "@/core/death";
 import { NETWORK } from "@/core/near";
-import { api, type ScanResult } from "@/lib/api";
+import { scan, type ScanResult } from "@/lib/api";
 import { compact, usd } from "@/lib/format";
+import { setHashParams, useHashParams } from "@/lib/hashParams";
 import { usePrefs } from "@/lib/prefs";
 import { EVM_CHAIN, SOL_CHAIN, useWallets } from "@/lib/wallets";
 
@@ -36,21 +37,29 @@ function headline(s: ScanResult): string {
 }
 
 export function Scanner() {
-  const params = useSearchParams();
-  const router = useRouter();
-  const path = usePathname();
+  // The address lives after the # (see lib/hashParams), so it never reaches our server's request logs.
+  const params = useHashParams();
+  const legacy = useSearchParams();
   const w = useWallets();
   const { prefs, rememberWallet } = usePrefs();
   const address = params.get("address") ?? "";
   const net = (params.get("net") as Net) ?? "mainnet";
-  const [input, setInput] = useState(address);
+  // null until the user types, so the box shows the address being scanned.
+  const [typed, setInput] = useState<string | null>(null);
+  const input = typed ?? address;
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("ALL");
   const chain = address ? chainFor(address, net) : null;
+
+  // Old links put the address in the query string. Move it after the # so it doesn't travel again.
+  useEffect(() => {
+    const old = legacy.get("address");
+    if (old) setHashParams({ address: old, net: legacy.get("net") === "testnet" ? "testnet" : "mainnet" }, { replace: true });
+  }, [legacy]);
 
   const q = useQuery({
     queryKey: ["scan", chain, address],
     enabled: !!chain,
-    queryFn: () => api<ScanResult>(`/api/scan?chain=${chain}&address=${encodeURIComponent(address)}`),
+    queryFn: () => scan(chain!, address),
     staleTime: 30_000,
   });
 
@@ -59,7 +68,7 @@ export function Scanner() {
     if (!a) return;
     const c = chainFor(a, n);
     if (c) rememberWallet(c, a);
-    router.push(`${path}?address=${encodeURIComponent(a)}&net=${n}`);
+    setHashParams({ address: a, net: n });
   };
 
   const invalid = input.trim().length > 0 && !detectFamily(input.trim());

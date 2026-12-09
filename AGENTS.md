@@ -1,6 +1,6 @@
 # Evaluating Necropolis (for coding agents)
 
-Necropolis is a NEAR contract (`contract/`, Rust, near-sdk 5.30) and a Next.js 16 app (`web/`), live on NEAR testnet at https://necropolis-wine.vercel.app. This is the fast path for Claude Code, Codex and other reviewers. Everything here runs from a fresh clone **without keys** and **writes nothing to any chain**.
+Necropolis is a NEAR contract (`contract/`, Rust, near-sdk 5.30) and a Next.js 16 app (`web/`), live on NEAR testnet at https://necropolis.wtf. This is the fast path for Claude Code, Codex and other reviewers. Everything here runs from a fresh clone **without keys** and **writes nothing to any chain**.
 
 ## Five-minute check
 
@@ -10,7 +10,7 @@ Requirements: Rust (stable, ≥ 1.95) and Node ≥ 20.9 (CI uses 22).
 # 1. Contract: 58 unit tests, incl. three live MPC attestation vectors and the sale-mid-payout cases
 cd contract && cargo test --lib
 
-# 2. App: typecheck, lint, 36 unit tests (death model, rite, derivation, simulation, signed-message formats, NEP-413)
+# 2. App: typecheck, lint, 86 unit tests (death model, rite, derivation, simulation, signed-message formats, NEP-413, cash-out sizing, 1Click quote signatures, the cash-out relay guard, NEAR AI proofs, logo-proxy fences, MPC read anchors)
 cd ../web && npm ci --legacy-peer-deps && npm run typecheck && npm run lint && npm test
 
 # 3. Live state: re-checks every testnet claim in the README from public RPCs only
@@ -27,7 +27,7 @@ Last run from a fresh clone on 2026-11-13, all passing:
 | `cargo test --lib` | `test result: ok. 58 passed` (first build ≈ 5 min) |
 | `npm ci --legacy-peer-deps` | ok |
 | `npm run typecheck`, `npm run lint` | clean |
-| `npm test` | `Tests 36 passed (36)`, 8 files |
+| `npm test` | `Tests 86 passed (86)`, 13 files |
 | `npm run verify` | `11/11 claims hold.` |
 | `npx playwright test --list` | 9 tests in 2 files (desktop + mobile smoke) |
 | `npm run build` | ok |
@@ -44,7 +44,7 @@ The sandbox runs on Linux and macOS. The commands are in `integration/README.md`
 
 ## Try the product (a browser, no wallet)
 
-1. Open https://necropolis-wine.vercel.app → **Connect** → **Use a throwaway wallet** (a Solana devnet key kept in the browser; the relayer pays every fee).
+1. Open https://necropolis.wtf → **Connect** → **Use a throwaway wallet** (a Solana devnet key kept in the browser; the relayer pays every fee).
 2. `/bury` → **Claim test bags** (they show up within seconds) → pick a dead bag → **Review burial** → **Sign and bury**.
 3. Watch Solana finality and NEAR MPC verification; the grave is minted on NEAR testnet in about 20 s. Its page shows its keyless account `g<id>.necropolis.testnet` and its $BONES.
 4. `/crypt/<id>` opens only for the holder (signed message); `/verify` re-checks everything above live.
@@ -73,6 +73,7 @@ Test names worth reading (`contract/src/tests.rs`): `a_sale_in_the_middle_of_a_p
 
 ## Live
 
-- App: https://necropolis-wine.vercel.app (testnet). Judge desk: `/verify`.
+- App: https://necropolis.wtf (testnet). Judge desk: `/verify`.
 - Demo video: https://x.com/theboyofmars/status/2121242115124392330
 - Contract: `necropolis.testnet` (locked, 0 access keys). MPC signer: `v1.signer-prod.testnet`.
+- Since the hackathon: a v2 contract on the `v2` branch (more markets read by NEAR MPC, a coroner quorum), running on NEAR testnet as `necropolis-v2.testnet` with four coroners, three required, and the review's fixes; not locked and not used by the app. This file and `/verify` cover the judged build. See the README's [Since the hackathon](README.md#since-the-hackathon).

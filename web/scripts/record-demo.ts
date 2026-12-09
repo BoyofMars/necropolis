@@ -123,7 +123,7 @@ async function glide(page: Page, to: string | number, ms = 1600) {
   await glide(page, "Ossuary shares", 1800);
   await sleep(4000);
 
-  await scene(page, 5, `/scan?address=${WALLET}&net=testnet`, "Who died in your wallet?", "Every token gets a death score from its market data. Here, a devnet test wallet.", /tokens? (are|is) dead|came back|tokens,/);
+  await scene(page, 5, `/scan#address=${WALLET}&net=testnet`, "Who died in your wallet?", "Every token gets a death score from its market data. Here, a devnet test wallet.", /tokens? (are|is) dead|came back|tokens,/);
   await sleep(4500);
 
   await scene(page, 6, `/obituary/sol-devnet/${WALLET}`, "Share the obituary.", "One headstone per dead coin. The coins that came back glow.", "Share on X");

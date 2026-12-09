@@ -23,6 +23,7 @@ const NAV = [
   { href: "/cemetery", label: "Cemetery" },
   { href: "/discover", label: "Discover" },
   { href: "/scan", label: "Scan" },
+  { href: "/guide", label: "Guide" },
   { href: "/how", label: "How it works" },
   { href: "/bones", label: "$BONES" },
   { href: "/verify", label: "Verify" },
@@ -34,7 +35,7 @@ export function Header() {
   const { open } = useConnectSheet();
   return (
     <header className="sticky top-0 z-50 border-b border-line bg-loam/85 pt-safe backdrop-blur-md">
-      <div className="mx-auto flex h-[var(--header-h)] max-w-[1200px] items-center gap-4 px-4 sm:px-6 xl:gap-6">
+      <div className="mx-auto flex h-[var(--header-h)] max-w-[1200px] items-center gap-4 px-4 sm:px-6 lg:gap-3 xl:gap-6">
         <Link href="/" className="flex items-center gap-2.5" aria-label={`${BRAND.name} home`}>
           <Mark />
           <span className="font-display text-[1.45rem] font-semibold tracking-tight text-bone">{BRAND.name}</span>
@@ -45,7 +46,7 @@ export function Header() {
               key={n.href}
               href={n.href}
               className={cx(
-                "whitespace-nowrap rounded-full px-2.5 py-1.5 text-sm transition-colors xl:px-3",
+                "whitespace-nowrap rounded-full px-2 py-1.5 text-sm transition-colors xl:px-3",
                 path.startsWith(n.href) ? "bg-loam-3 text-bone" : "text-bone-3 hover:text-bone",
               )}
             >
@@ -57,7 +58,7 @@ export function Header() {
           {NETWORK === "testnet" && (
             <span
               className="hidden rounded-full border border-fading/40 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-fading sm:inline"
-              title="Burials run on Solana devnet, Base Sepolia and NEAR testnet"
+              title="Burials run on Solana devnet, verified on NEAR testnet"
             >
               Testnet
             </span>

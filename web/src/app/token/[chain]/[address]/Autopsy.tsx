@@ -3,8 +3,10 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect } from "react";
+import { CashOut } from "@/components/autopsy/CashOut";
 import { DeathScore } from "@/components/autopsy/DeathScore";
 import { LifeChart } from "@/components/autopsy/LifeChart";
+import { SecondOpinion } from "@/components/autopsy/SecondOpinion";
 import { Pulse } from "@/components/Pulse";
 import { StepLoader } from "@/components/StepLoader";
 import { ButtonLink, CONDITION_STYLE, ConditionTag, Mono, Notice, Panel, TokenGlyph, cx } from "@/components/ui";
@@ -194,8 +196,9 @@ export function Autopsy({ chain, address }: { chain: string; address: string }) 
       </Panel>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[1.2fr_1fr]">
+        <div className="flex flex-col gap-4">
         {/* evidence */}
-        <Panel className="p-6">
+        <Panel className="flex-1 p-6">
           <h2 className="font-display text-2xl text-bone">The evidence</h2>
           <p className="mt-1 text-sm text-bone-3">
             Each signal is scored from 0 (alive) to 1 (dead) against fixed anchors. Model {d.modelVersion}.{" "}
@@ -228,6 +231,9 @@ export function Autopsy({ chain, address }: { chain: string; address: string }) 
             </ul>
           )}
         </Panel>
+
+        {data.secondOpinion && <SecondOpinion chain={p.ref.chain} address={p.ref.address} symbol={p.symbol} />}
+        </div>
 
         <div className="space-y-4">
           {/* life story */}
@@ -315,6 +321,8 @@ export function Autopsy({ chain, address }: { chain: string; address: string }) 
               <p className="mt-3 text-xs text-bone-4">No graves yet. The first burial opens this token&rsquo;s plot and freezes its resurrection terms.</p>
             )}
           </Panel>
+
+          <CashOut chain={p.ref.chain} address={p.ref.address} symbol={p.symbol} />
 
           {/* provenance */}
           <Panel className="p-6">

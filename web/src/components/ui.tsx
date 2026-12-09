@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { forwardRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import type { Condition } from "@/core/death";
+import { logoSrc } from "@/core/logo";
 
 export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(" ");
@@ -104,14 +105,25 @@ export function Stat({ label, value, hint, className }: { label: string; value: 
 
 export function TokenGlyph({ symbol, src, size = 36, dim }: { symbol: string; src?: string | null; size?: number; dim?: boolean }) {
   const initials = symbol.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "?";
+  // Remote logos load through our proxy, so their hosts don't see the visitor.
+  const url = logoSrc(src);
+  const [failed, setFailed] = useState<string | null>(null);
   return (
     <span
       className={cx("relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-line bg-loam-3", dim && "grayscale")}
       style={{ width: size, height: size }}
     >
-      {src ? (
+      {url && failed !== url ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt="" width={size} height={size} className={cx("h-full w-full object-cover", dim && "opacity-70")} loading="lazy" />
+        <img
+          src={url}
+          alt=""
+          width={size}
+          height={size}
+          className={cx("h-full w-full object-cover", dim && "opacity-70")}
+          loading="lazy"
+          onError={() => setFailed(url)}
+        />
       ) : (
         <span className="font-display text-[0.8em] font-semibold text-bone-2" style={{ fontSize: size * 0.38 }}>
           {initials}
