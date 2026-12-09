@@ -8,6 +8,7 @@ import { useAccount, useConnect, useConnectors, useDisconnect } from "wagmi";
 import { Sheet } from "@/components/Sheet";
 import { Button, Mono, cx } from "@/components/ui";
 import { shortAddress, type ChainId } from "@/core/chains";
+import { logoSrc } from "@/core/logo";
 import { NETWORK } from "@/core/near";
 import { BurnerWalletName, exportBurnerSecret } from "@/lib/burner";
 import { useNearWallet } from "@/lib/nearWallet";
@@ -175,7 +176,7 @@ function ConnectBody({ focus, onDone }: { focus: "solana" | "evm" | "both"; onDo
                   onClick={() => connectSol(w.adapter.name)}
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={w.adapter.icon} alt="" width={22} height={22} className="rounded" />
+                  <img src={logoSrc(w.adapter.icon) ?? undefined} alt="" width={22} height={22} className="rounded" />
                   {w.adapter.name}
                 </button>
               ))}
@@ -224,7 +225,7 @@ function ConnectBody({ focus, onDone }: { focus: "solana" | "evm" | "both"; onDo
                 >
                   {c.icon ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={c.icon} alt="" width={22} height={22} className="rounded" />
+                    <img src={logoSrc(c.icon) ?? undefined} alt="" width={22} height={22} className="rounded" />
                   ) : (
                     <span className="h-[22px] w-[22px] rounded bg-loam-4" />
                   )}
