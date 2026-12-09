@@ -3,7 +3,9 @@
 The compiled Necropolis contract, run in a local NEAR node through
 [near-workspaces](https://github.com/near/near-workspaces-rs). Real accounts,
 real gas, real cross-contract promises and callbacks. The only stand-in is NEAR's
-MPC network, played by [`mock-mpc`](mock-mpc/src/lib.rs).
+MPC network, played by [`mock-mpc`](mock-mpc/src/lib.rs). A dead NEAR coin is
+played by [`mock-ft`](mock-ft/src/lib.rs), a plain NEP-141 token built on
+near-contract-standards.
 
 The unit tests in `contract/src/tests.rs` cover the logic. They call internal
 functions directly, so they skip the promise chain that a burial goes through.
@@ -22,6 +24,7 @@ across separate transactions, and payouts signed through the MPC `sign` call.
 | `the_full_ritual_bury_rise_raise_and_claim` | Two burials go through the full MPC promise chain. Each grave gets a sub-account `g<id>.<contract>` with **no access keys** that holds its $BONES. Plot X stirs on three readings and rises on the fourth, and X's BONES burn. A claim made before the raise is refused. The raise is signed by MPC and pays 80% to the depositor's own Solana key and 20% to the ossuary. Grave Y's holder takes the whole pool, and only once. |
 | `a_deposit_the_chain_does_not_hold_mints_nothing` | A transaction the chain never saw mints nothing. A deposit that claims more than the grave's account holds mints nothing, because the MPC network refuses the mismatched payload hash. Neither attempt leaves anything behind, so the same grave can be dug once the deposit is real. |
 | `a_sale_in_the_middle_of_a_payout_pays_the_buyer` | The seller is an implicit account whose Solana key is also its NEAR key. It sells grave 1 with a standard NEP-171 `nft_transfer` after a rising but before the claim. The buyer sets a payout wallet and gets paid. The seller can no longer exhume BONES or redirect the payout. The grave's on-chain history reads `buried → bones_minted → transferred → earned → bones_exhumed`. |
+| `a_near_coin_is_buried_and_raised_without_the_mpc_network` | A NEP-141 coin sent with `ft_transfer_call` before any appraisal comes straight back in the same transaction. Once the coroner has appraised the exact sender, nonce and amount, the transfer mints the grave instead, owned by the sending account, with this contract holding the coin. The coin rises; the raise pays 80% with `ft_transfer`. A second grave is raised by its owner into a one-time recipient (an account the coin has never seen, as an Intents deposit address would be); a stranger naming a recipient is refused, and a grave pays out once. A Solana grave's BONES claim the NEAR coin's pool at its owner's own NEAR account. The MPC network signs nothing. |
 
 ## What the mock does, and doesn't do
 
@@ -57,8 +60,10 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/near/cargo-near/release
 
 (cd contract && cargo near build non-reproducible-wasm --no-abi)
 (cd integration/mock-mpc && cargo near build non-reproducible-wasm --no-abi)
+(cd integration/mock-ft && cargo near build non-reproducible-wasm --no-abi)
 cd integration && cargo test
 ```
 
-`NECROPOLIS_WASM` and `MOCK_MPC_WASM` override the wasm paths. The defaults are
-`../contract/target/near/necropolis.wasm` and `mock-mpc/target/near/mock_mpc.wasm`.
+`NECROPOLIS_WASM`, `MOCK_MPC_WASM` and `MOCK_FT_WASM` override the wasm paths. The
+defaults are `../contract/target/near/necropolis.wasm`,
+`mock-mpc/target/near/mock_mpc.wasm` and `mock-ft/target/near/mock_ft.wasm`.
