@@ -31,6 +31,10 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const post = <T>(path: string, data: unknown) => api<T>(path, { method: "POST", body: JSON.stringify(data) });
 
+/** Scan a wallet. The address goes in the POST body so it never appears in a URL our host logs. */
+export const scan = (chain: string, address: string, opts: { fresh?: boolean } = {}) =>
+  post<ScanResult>("/api/scan", { chain, address, ...(opts.fresh ? { fresh: true } : {}) });
+
 export interface TokenResponse {
   dossier: TokenDossier;
   diagnosis: Diagnosis;

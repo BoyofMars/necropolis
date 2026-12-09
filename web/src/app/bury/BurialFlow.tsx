@@ -12,7 +12,7 @@ import { Button, ButtonLink, ConditionTag, Mono, Notice, Panel, TokenGlyph, cx }
 import { CHAINS, shortAddress, type ChainId } from "@/core/chains";
 import { CONTRACT_ID, NETWORK, nearTxUrl } from "@/core/near";
 import { describeWindow, TESTNET_TERMS, MAINNET_TERMS } from "@/core/resurrection";
-import { api, post, type ScanResult } from "@/lib/api";
+import { post, scan, type ScanResult } from "@/lib/api";
 import { syntheticBeats } from "@/lib/beats";
 import { compact, graveNo, usd } from "@/lib/format";
 import { EVM_CHAIN, SOL_CHAIN, useConnectSheet, useWallets } from "@/lib/wallets";
@@ -92,7 +92,7 @@ export function BurialFlow() {
       const chain = qChain ?? (w.sol ? SOL_CHAIN : EVM_CHAIN);
       const addr = (qChain ? owner : w.sol ?? w.evm) as string;
       // Always fresh here: this wallet may have just received test bags, and a cached scan would hide them.
-      return api<ScanResult>(`/api/scan?chain=${chain}&address=${addr}&fresh=${Date.now()}`);
+      return scan(chain, addr, { fresh: true });
     },
   });
 

@@ -8,13 +8,14 @@ import { ButtonLink, CONDITION_STYLE, Notice, TokenGlyph } from "@/components/ui
 import { CHAINS, shortAddress, type ChainId } from "@/core/chains";
 import { NETWORK } from "@/core/near";
 import { leftLine, obituaryOf, risenLine } from "@/core/obituary";
-import { api, type ScanResult } from "@/lib/api";
+import { scan as scanWallet, type ScanResult } from "@/lib/api";
 import { usd } from "@/lib/format";
+import { hashHref } from "@/lib/hashParams";
 
 export function ObituaryView({ chain, address }: { chain: ChainId; address: string }) {
   const q = useQuery({
     queryKey: ["scan", chain, address],
-    queryFn: () => api<ScanResult>(`/api/scan?chain=${chain}&address=${encodeURIComponent(address)}`),
+    queryFn: () => scanWallet(chain, address),
     staleTime: 60_000,
   });
   const image = `/api/og/obituary/${chain}/${encodeURIComponent(address)}`;
@@ -51,7 +52,7 @@ function Body({ scan, image, net }: { scan: ScanResult; image: string; net: "mai
     o.departed.length > 0
       ? `${o.headline} ${leftLine(o)}${back ? ` ${back}` : ""} My wallet's obituary. Who died in yours?`
       : "My wallet's obituary: everyone made it. Who died in yours?";
-  const scanHref = `/scan?address=${encodeURIComponent(scan.owner)}&net=${net}`;
+  const scanHref = hashHref("/scan", { address: scan.owner, net });
 
   return (
     <>

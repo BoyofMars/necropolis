@@ -341,7 +341,7 @@ async function desktop(ctx: BrowserContext) {
   }
 
   if (want("scan")) {
-    await page.goto(`${BASE}/scan?address=${WALLET}&net=testnet`, { waitUntil: "commit" });
+    await page.goto(`${BASE}/scan#address=${WALLET}&net=testnet`, { waitUntil: "commit" });
     await rec.start("scan");
     await page.getByText(/tokens? (are|is) dead|came back|tokens,/).first().waitFor({ timeout: 90_000 }).catch(() => {});
     await sleep(2500);
