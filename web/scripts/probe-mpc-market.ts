@@ -9,7 +9,7 @@
 import { Connection, PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 import { MPC_SIGNER } from "../src/core/near";
-import { expectedPayloadHash, verifyArgs, type SvmAccountValue } from "../src/core/foreignTx";
+import { expectedPayloadHash, marketAnchor, verifyArgs, type SvmAccountValue } from "../src/core/foreignTx";
 import addresses from "../src/core/testnet-addresses.json";
 import { sextonNear } from "../src/server/sexton";
 
@@ -30,7 +30,8 @@ const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
   const values: SvmAccountValue[] = infos.map((i) => ({ ownerHex: hex(i!.owner.toBytes()), dataHex: hex(i!.data) }));
   console.log("accounts", keys.map((k) => k.toBase58()).join(" "), "sizes", infos.map((i) => i!.data.length).join("/"));
 
-  const anchor = process.argv[2] ?? (await conn.getSignaturesForAddress(pool, { limit: 1 }, "finalized"))[0].signature;
+  const recent = (address: string) => conn.getSignaturesForAddress(new PublicKey(address), { limit: 20 }, "finalized");
+  const anchor = process.argv[2] ?? (await marketAnchor(await conn.getSlot("finalized"), pool.toBase58(), recent));
   const req = { chain: "Solana" as const, txSignatureHex: hex(bs58.decode(anchor)), accountsHex: keys.map((k) => hex(k.toBytes())), finality: "Finalized" as const };
   const ours = expectedPayloadHash(req, values);
   console.log("anchor", anchor, "\nour hash", ours);
