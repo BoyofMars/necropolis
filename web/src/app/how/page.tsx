@@ -4,12 +4,13 @@ import { BRAND } from "@/brand";
 import { THRESHOLDS, WEIGHTS } from "@/core/death";
 import { MAINNET_TERMS, TESTNET_TERMS } from "@/core/resurrection";
 import { WEIGHT_CAP_MAX_USD, WEIGHT_CAP_MIN_USD, MIN_DEATH_SCORE_FOR_WEIGHT } from "@/core/appraisal";
+import { pageShareMeta } from "@/core/share";
 import { Simulator } from "./Simulator";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageShareMeta("how", {
   title: "How it works",
   description: "Burial, verification, the death methodology, the resurrection rule, economics and the trust model, in full.",
-};
+});
 
 const fmt = (n: number) => (n >= 1000 ? `$${(n / 1000).toLocaleString()}k` : `$${n}`);
 

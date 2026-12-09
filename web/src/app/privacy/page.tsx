@@ -2,12 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { BRAND } from "@/brand";
+import { pageShareMeta } from "@/core/share";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageShareMeta("privacy", {
   title: "Privacy",
   description:
     "What Necropolis knows about you: no account, no cookies, no analytics, no database. What stays in your browser, what our server sees, who else sees what, and what is public on-chain.",
-};
+});
 
 const SRC = `${BRAND.repo}/blob/main/web`;
 
