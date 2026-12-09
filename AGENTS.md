@@ -10,7 +10,7 @@ Requirements: Rust (stable, ≥ 1.95) and Node ≥ 20.9 (CI uses 22).
 # 1. Contract: 58 unit tests, incl. three live MPC attestation vectors and the sale-mid-payout cases
 cd contract && cargo test --lib
 
-# 2. App: typecheck, lint, 72 unit tests (death model, rite, derivation, simulation, signed-message formats, NEP-413, cash-out sizing, NEAR AI proofs, logo-proxy fences, MPC read anchors)
+# 2. App: typecheck, lint, 86 unit tests (death model, rite, derivation, simulation, signed-message formats, NEP-413, cash-out sizing, 1Click quote signatures, the cash-out relay guard, NEAR AI proofs, logo-proxy fences, MPC read anchors)
 cd ../web && npm ci --legacy-peer-deps && npm run typecheck && npm run lint && npm test
 
 # 3. Live state: re-checks every testnet claim in the README from public RPCs only
@@ -27,7 +27,7 @@ Last run from a fresh clone on 2026-11-13, all passing:
 | `cargo test --lib` | `test result: ok. 58 passed` (first build ≈ 5 min) |
 | `npm ci --legacy-peer-deps` | ok |
 | `npm run typecheck`, `npm run lint` | clean |
-| `npm test` | `Tests 72 passed (72)`, 11 files |
+| `npm test` | `Tests 86 passed (86)`, 13 files |
 | `npm run verify` | `11/11 claims hold.` |
 | `npx playwright test --list` | 9 tests in 2 files (desktop + mobile smoke) |
 | `npm run build` | ok |

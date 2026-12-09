@@ -15,6 +15,7 @@ import {
 } from "@/core/intents";
 import { api } from "@/lib/api";
 import { compact, usd as fmtUsd } from "@/lib/format";
+import { LiveCashOut } from "./LiveCashOut";
 
 const MAINNET = new Set(["sol", "base"]);
 
@@ -43,7 +44,8 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
 
 /**
  * What a rising's payout could become: a dry-run NEAR Intents quote from this
- * coin to USDC on another chain. Nothing is signed or sent.
+ * coin to USDC on another chain, for anyone. A holder can then take a live
+ * quote and send from their own wallet (LiveCashOut).
  */
 export function CashOut({ chain, address, symbol }: { chain: string; address: string; symbol: string }) {
   const mainnet = MAINNET.has(chain);
@@ -163,6 +165,8 @@ export function CashOut({ chain, address, symbol }: { chain: string; address: st
             A dry-run quote from NEAR Intents 1Click{r?.status === "quoted" ? `, ${new Date(r.quotedAt).toLocaleTimeString()}` : ""}. Nothing is
             signed, reserved or sent, and Necropolis takes no cut. Mainnet only.
           </p>
+
+          {listed && (chain === "sol" || chain === "base") && <LiveCashOut chain={chain} token={address} symbol={symbol} defaultTo={to} />}
         </>
       )}
     </Panel>
