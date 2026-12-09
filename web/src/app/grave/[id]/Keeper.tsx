@@ -142,7 +142,7 @@ export function Keeper({ g, inside, onDone }: { g: GraveJson; inside: string; on
           aria-label={`Payout address on ${ch.name}`}
           value={payout}
           onChange={(e) => setPayout(e.target.value)}
-          placeholder={ch.family === "solana" ? "Solana address" : "0x… address"}
+          placeholder={ch.family === "solana" ? "Solana address" : ch.family === "near" ? "NEAR account" : "0x… address"}
           spellCheck={false}
           className="h-11 w-full rounded-[10px] border border-line-strong bg-loam px-4 font-mono text-sm text-bone placeholder:text-bone-4 focus:border-bone-3 focus:outline-none"
         />

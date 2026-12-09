@@ -1,6 +1,7 @@
 /**
- * The Proving Grounds: test bags on Solana devnet. Base Sepolia bags are
- * specified below but were never deployed, so TEST_BAGS leaves them out.
+ * The Proving Grounds: test bags on Solana devnet, and NEP-141 coins on NEAR
+ * testnet. Base Sepolia bags are specified below but were never deployed, so
+ * TEST_BAGS leaves them out.
  *
  * Burials, MPC verification, grave NFTs and payouts on testnet are all real.
  * Only the *market* is simulated: devnet tokens have no DEX history, so each
@@ -139,6 +140,38 @@ const BAGS: TestBag[] = [
     deathDay: 63,
     epitaphHint: "Onchain summer. Offchain winter.",
     faucetAmount: 5_000_000,
+  },
+  {
+    // A NEP-141 coin on NEAR testnet (integration/mock-ft), buried with ft_transfer_call.
+    chain: "near",
+    address: "",
+    symbol: "DEAD",
+    name: "Necropolis Test Coin",
+    decimals: 18,
+    supply: 1_000_000,
+    pattern: "abandoned",
+    launchedDaysAgo: 140,
+    athDay: 8,
+    athMcapUsd: 2_200_000,
+    deathDay: 41,
+    epitaphHint: "The first NEAR coin in the ground.",
+    faucetAmount: 0,
+  },
+  {
+    // The second NEAR test coin (same contract, its own name), buried from the app.
+    chain: "near",
+    address: "",
+    symbol: "GHOST",
+    name: "Necropolis Ghost Coin",
+    decimals: 18,
+    supply: 1_000_000,
+    pattern: "rug",
+    launchedDaysAgo: 120,
+    athDay: 3,
+    athMcapUsd: 900_000,
+    deathDay: 4,
+    epitaphHint: "Gone before the chart loaded.",
+    faucetAmount: 0,
   },
   {
     chain: "base-sepolia",

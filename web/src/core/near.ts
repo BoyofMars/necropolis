@@ -66,7 +66,7 @@ export async function derivedPublicKey(path: string, domainId: 0 | 1, predecesso
 
 export type U64 = string;
 export type U128 = string;
-export type ContractChain = "sol" | "base" | "sol-devnet" | "base-sepolia";
+export type ContractChain = "sol" | "base" | "sol-devnet" | "base-sepolia" | "near";
 
 export type PlotStateJson =
   | { kind: "RESTING"; false_dawns: number; last_observed_at: U64 | null }

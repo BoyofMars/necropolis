@@ -47,7 +47,7 @@ export default function Proof() {
       return Promise.all(
         chains.map(async (c) => {
           const stored = await registry.ossuary(c);
-          const family = CHAINS[c as ChainId].family;
+          const family = CHAINS[c as ChainId].family === "evm" ? "evm" : "solana";
           const offline = deriveAddress(family, NETWORK, CONTRACT_ID, ossuaryPath(c));
           return { chain: c, stored, offline };
         }),
@@ -56,7 +56,7 @@ export default function Proof() {
   });
 
   const [graveId, setGraveId] = useState("");
-  const [result, setResult] = useState<null | { id: number; path: string; stored: string; offline: string; mpc: string; chain: ChainId }>(null);
+  const [result, setResult] = useState<null | { id: number; path: string; stored: string; offline: string; mpc: string; chain: ChainId; nearCoin?: boolean }>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -71,6 +71,11 @@ export default function Proof() {
       if (!g) throw new Error(`${graveNo(id)} does not exist.`);
       const chain = g.chain as ChainId;
       const family = CHAINS[chain].family;
+      if (family === "near") {
+        // A NEAR coin has no derived grave: the contract holds it in its own balance.
+        setResult({ id, path: g.path, stored: g.grave_address, offline: CONTRACT_ID, mpc: "", chain, nearCoin: true });
+        return;
+      }
       const offline = deriveAddress(family, NETWORK, CONTRACT_ID, g.path);
       const mpc = await mpcAddress(family, g.path);
       setResult({ id, path: g.path, stored: g.grave_address, offline, mpc, chain });
@@ -142,12 +147,21 @@ export default function Proof() {
         {result && (
           <ul className="mt-5 space-y-3">
             <li className="text-sm text-bone-3">Path: <Mono className="break-all">{result.path}</Mono></li>
+            {result.nearCoin ? (
+              <Check ok={same(result.offline, result.stored)}>
+                A NEAR coin needs no derived address. The contract holds it in its own balance: <Mono className="break-all">{result.stored}</Mono>. NEAR
+                itself guarantees the coin arrived before the token called <Mono>ft_on_transfer</Mono>, which minted {graveNo(result.id)}.
+              </Check>
+            ) : (
+              <>
             <Check ok={same(result.offline, result.mpc)}>
               Your browser derived <Mono className="break-all">{result.offline}</Mono>; the MPC network says <Mono className="break-all">{result.mpc}</Mono>.
             </Check>
             <Check ok={same(result.offline, result.stored)}>
               The contract recorded <Mono className="break-all">{result.stored}</Mono> for {graveNo(result.id)}.
             </Check>
+              </>
+            )}
             <li className="pl-8 text-sm">
               <a className="text-ember hover:underline" href={CHAINS[result.chain].explorer.address(result.stored)} target="_blank" rel="noreferrer">
                 See what is buried there on {CHAINS[result.chain].name} ↗

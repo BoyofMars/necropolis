@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { coronerAccounts, parseAppraisalKey, parseGravePath, parseReportKey, shouldAppraise, shouldReport, waitingOn } from "@/core/coroner";
+import {
+  appraisalWindowSecs,
+  coronerAccounts,
+  NEAR_APPRAISAL_SECS,
+  parseAppraisalKey,
+  parseGravePath,
+  parseReportKey,
+  shouldAppraise,
+  shouldReport,
+  waitingOn,
+} from "@/core/coroner";
 import { gravePath, plotId } from "@/core/near";
 
 const ME = "necropolis-coroner-2.testnet";
@@ -23,6 +33,24 @@ describe("reading the contract's waiting reports", () => {
     expect(parseGravePath(`bag/v1/sol-devnet/${MINT}/${OWNER}/01`)).toBeNull();
     expect(parseGravePath(`bag/v1/sol-devnet/${MINT}/${OWNER}/4294967296`)).toBeNull();
     expect(parseGravePath(`bag/v1/sol-devnet/${MINT}/${OWNER}/1/extra`)).toBeNull();
+    // an amount belongs on NEAR-coin paths only, and a NEAR-coin path always has one
+    expect(parseGravePath(`bag/v1/sol-devnet/${MINT}/${OWNER}/1/1000`)).toBeNull();
+    expect(parseGravePath("bag/v1/near/deadcoin.bagyard.testnet/bagyard.testnet/1")).toBeNull();
+    expect(parseGravePath("bag/v1/near/deadcoin.bagyard.testnet/bagyard.testnet/1/0")).toBeNull();
+  });
+
+  it("parses a NEAR coin's path, which names the amount (near::near_grave_path)", () => {
+    // grave 3 on necropolis-v2.testnet
+    const path = "bag/v1/near/deadcoin.bagyard.testnet/bagyard.testnet/1/100000000000000000000000";
+    expect(parseGravePath(path)).toEqual({
+      chain: "near",
+      token: "deadcoin.bagyard.testnet",
+      owner: "bagyard.testnet",
+      nonce: 1,
+      amount: "100000000000000000000000",
+    });
+    expect(appraisalWindowSecs(path, { min_coroners: 3, max_report_age_secs: 90 })).toBe(NEAR_APPRAISAL_SECS);
+    expect(appraisalWindowSecs(gravePath("sol-devnet", MINT, OWNER, 1), { min_coroners: 3, max_report_age_secs: 90 })).toBe(90);
   });
 
   it("splits storage keys into what is waiting and who reported it", () => {
@@ -64,6 +92,13 @@ describe("when to appraise a burial", () => {
     expect(shouldAppraise([{ coroner: SEXTON, at: NOW - 590 }], ME, Q, NOW)).toBe(false);
     expect(shouldAppraise([{ coroner: ME, at: NOW - 900 }], ME, Q, NOW)).toBe(false);
     expect(shouldAppraise([], ME, Q, NOW)).toBe(false);
+  });
+
+  it("keeps a NEAR coin's appraisal fresh for its longer window", () => {
+    const q = { min_coroners: 3, max_report_age_secs: 90 };
+    // 5 minutes old: stale for a Solana burial, still counting for a NEAR coin the holder hasn't sent yet
+    expect(shouldAppraise([{ coroner: SEXTON, at: NOW - 300 }], ME, q, NOW)).toBe(false);
+    expect(shouldAppraise([{ coroner: SEXTON, at: NOW - 300 }], ME, q, NOW, NEAR_APPRAISAL_SECS)).toBe(true);
   });
 });
 

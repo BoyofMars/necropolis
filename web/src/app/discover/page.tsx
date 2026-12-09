@@ -175,7 +175,7 @@ export default function Discover() {
       {NETWORK === "testnet" && TEST_BAGS.length > 0 && (
         <section className="mt-14">
           <h2 className="font-display text-3xl text-bone">Proving Grounds</h2>
-          <p className="mt-2 text-sm text-bone-3">Test bags on Solana devnet, with simulated life stories. Bury them for real.</p>
+          <p className="mt-2 text-sm text-bone-3">Test bags on Solana devnet and coins on NEAR testnet, with simulated life stories. Bury them for real.</p>
           <ul className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {TEST_BAGS.map((b) => (
               <li key={`${b.chain}:${b.address}`}>

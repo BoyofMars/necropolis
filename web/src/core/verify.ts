@@ -101,7 +101,11 @@ export async function runChecks(): Promise<Check[]> {
       "Every grave's vault is an address only this contract can sign for, through NEAR MPC",
       "Re-derive each grave_address offline from (contract, path) and the MPC root key",
       async () => {
-        const bad = graves.filter((g) => deriveAddress(CHAINS[g.chain as ChainId].family, NETWORK, CONTRACT_ID, g.path) !== g.grave_address);
+        // A NEAR coin's grave is the contract itself, which holds the coin.
+        const bad = graves.filter((g) => {
+          const family = CHAINS[g.chain as ChainId].family;
+          return family === "near" ? g.grave_address !== CONTRACT_ID : deriveAddress(family, NETWORK, CONTRACT_ID, g.path) !== g.grave_address;
+        });
         return {
           status: bad.length === 0 ? "pass" : "fail",
           detail: bad.length === 0 ? `${plural(graves.length, "grave")}, every address re-derived.` : `Mismatch on graves ${bad.map((g) => g.id).join(", ")}.`,
@@ -113,7 +117,10 @@ export async function runChecks(): Promise<Check[]> {
       const chains = [...new Set(graves.map((g) => g.chain as ContractChain))];
       const rows = await Promise.all(chains.map(async (c) => ({ c, stored: await registry.ossuary(c) })));
       const set = rows.filter((r) => r.stored);
-      const bad = set.filter((r) => deriveAddress(CHAINS[r.c as ChainId].family, NETWORK, CONTRACT_ID, ossuaryPath(r.c)) !== r.stored);
+      const bad = set.filter((r) => {
+        const family = CHAINS[r.c as ChainId].family;
+        return family === "near" ? r.stored !== CONTRACT_ID : deriveAddress(family, NETWORK, CONTRACT_ID, ossuaryPath(r.c)) !== r.stored;
+      });
       return { status: bad.length === 0 && set.length > 0 ? "pass" : "fail", detail: `${set.map((r) => r.c).join(", ")}: ${bad.length === 0 ? "all match" : `mismatch on ${bad.map((r) => r.c).join(", ")}`}.` };
     }),
     check(
@@ -141,7 +148,8 @@ export async function runChecks(): Promise<Check[]> {
           const rc = await jsonRpc<{ status: string } | null>(EVM_RPC[g.chain as ChainId]!, "eth_getTransactionReceipt", [g.deposit_tx]);
           if (!rc || rc.status !== "0x1") missing.push(g.id);
         }
-        const unproven = graves.filter((g) => !/^[0-9a-f]{64}$/.test(g.proof_hash)).map((g) => g.id);
+        // NEAR coins arrive by ft_transfer_call, which NEAR itself guarantees: no foreign chain, no MPC read.
+        const unproven = graves.filter((g) => g.chain !== "near" && !/^[0-9a-f]{64}$/.test(g.proof_hash)).map((g) => g.id);
         const ok = missing.length === 0 && unproven.length === 0;
         return {
           status: ok ? "pass" : "fail",

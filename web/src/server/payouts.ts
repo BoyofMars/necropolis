@@ -15,7 +15,7 @@ import { CHAINS } from "@/core/chains";
 import { registry, type SignedPayoutJson } from "@/core/near";
 import { BurialError } from "./burial";
 import { solanaRpcUrl } from "./providers";
-import { callContractRaw, parseEvents, sextonEvm, sextonSolana } from "./sexton";
+import { callContractRaw, parseEvents, sextonEvm, sextonSolana, type RawOutcome } from "./sexton";
 
 const viemChain = (c: ChainId) => (c === "base" ? base : baseSepolia);
 const evmRpc = (c: ChainId) => (c === "base" ? process.env.BASE_RPC_URL : process.env.BASE_SEPOLIA_RPC_URL);
@@ -50,8 +50,13 @@ function parseMpcSig(json: string): { scheme: string; signature?: number[]; big_
 }
 
 export async function broadcastPayout(p: SignedPayoutJson): Promise<string[]> {
-  if (!p.signed_at || p.signatures.length === 0) throw new BurialError("This payout has not been signed yet.", "UNSIGNED", 409);
   const chain = p.chain as ChainId;
+  // A NEAR coin was paid by ft_transfer inside the contract call: nothing is left to broadcast.
+  if (CHAINS[chain].family === "near") {
+    if (!p.signed_at) throw new BurialError("This payout hasn't gone out yet.", "UNSENT", 409);
+    return [];
+  }
+  if (!p.signed_at || p.signatures.length === 0) throw new BurialError("This payout has not been signed yet.", "UNSIGNED", 409);
   if (CHAINS[chain].family === "solana") {
     const sigs = p.signatures.map((s) => parseMpcSig(s).signature as number[]);
     const raw = assembleSolana(p.unsigned[0], sigs);
@@ -122,27 +127,71 @@ async function freshlySigned(key: string, before: SignedPayoutJson | null): Prom
   throw new BurialError("NEAR signed the payout but the record is not visible yet. Try again in a moment.", "LAGGING", 503);
 }
 
-/** Request MPC signatures for a raise and broadcast the result. */
-export async function raiseGrave(graveId: number) {
+function panicOf(failure: unknown, fallback: string): string {
+  return JSON.stringify(failure).match(/Smart contract panicked: ([^"\\]+)/)?.[1] ?? fallback;
+}
+
+/** Gas for a NEAR-coin payout: storage_deposit, ft_transfer and the callback, with room to spare. */
+const NEAR_PAYOUT_TGAS = 150;
+
+/**
+ * A NEAR coin leaves the contract by `ft_transfer`, with no MPC signature:
+ * the outcome of the call is the payout. The contract releases the payout if
+ * the transfer fails, so it can be tried again.
+ */
+async function nearPaid(res: RawOutcome, key: string, what: string) {
+  if (res.failure) throw new BurialError(panicOf(res.failure, `NEAR rejected the ${what}.`), "REJECTED", 400);
+  const ev = parseEvents(res.logs);
+  if (ev.some((e) => e.event === "payout_failed")) {
+    throw new BurialError(`The token refused the transfer, so nothing left the contract. Try the ${what} again.`, "PAYOUT_FAILED", 502);
+  }
+  if (!ev.some((e) => e.event === "payout_sent")) throw new BurialError(`NEAR did not confirm the ${what}.`, "NOT_SENT", 502);
+  return { txs: [res.hash], payout: await registry.payout(key), nearTx: res.hash };
+}
+
+export interface RaiseOptions {
+  /** a one-time destination for this raise only, in the contract's canonical form */
+  recipient?: string;
+  /** the owner's signature over the `raise_grave` message naming `recipient` */
+  auth?: { nonce: number; signature: string };
+}
+
+/**
+ * Raise a risen grave. Without a recipient it pays the owner, and anyone may
+ * ask. With one, the contract checks the owner's signature over it first.
+ * Solana and Base payouts are MPC-signed here and broadcast; a NEAR coin is
+ * paid by `ft_transfer` in the same call.
+ */
+export async function raiseGrave(graveId: number, opts: RaiseOptions = {}) {
   const g = await registry.grave(graveId);
   if (!g) throw new BurialError("Grave not found.", "NOT_FOUND", 404);
   const plot = await registry.plot(g.plot_id);
   if (plot?.state.kind !== "RISEN") throw new BurialError("This grave's plot has not risen.", "NOT_RISEN", 409);
+  const chain = g.chain as ChainId;
+  const family = CHAINS[chain].family;
+  // A one-time recipient is for the first raise only: once a payout is signed, re-raising re-sends that payout.
+  if (opts.recipient && g.raised) throw new BurialError("This grave is already raised, so its payout can't be sent elsewhere.", "RAISED", 409);
+  const custom = opts.recipient ? { recipient: opts.recipient, auth: opts.auth ?? null } : {};
+  if (family === "near") {
+    if (g.raised) throw new BurialError("This grave is already raised: its coin left the contract.", "RAISED", 409);
+    const res = await callContractRaw("raise_grave", { grave_id: graveId, ...custom }, NEAR_PAYOUT_TGAS);
+    return { graveId, ...(await nearPaid(res, `raise:${graveId}`, "raise")) };
+  }
   const existing = await registry.payout(`raise:${graveId}`);
-  if (existing?.signed_at && CHAINS[g.chain as ChainId].family === "evm") {
+  if (existing?.signed_at && family === "evm") {
     // EVM signatures stay valid (fixed nonces): just rebroadcast.
     return { graveId, txs: await broadcastPayout(existing), payout: existing };
   }
-  const chain = g.chain as ChainId;
   let args: Record<string, unknown>;
-  if (CHAINS[chain].family === "solana") {
-    args = { grave_id: graveId, solana: await solanaFee(chain), evm: null };
+  if (family === "solana") {
+    args = { grave_id: graveId, solana: await solanaFee(chain), evm: null, ...custom };
   } else {
     const gas = await evmGas(chain);
     await fundGas(chain, g.grave_address, 2, 90_000n, gas.maxFee);
-    args = { grave_id: graveId, solana: null, evm: { max_fee_per_gas: gas.max_fee_per_gas, max_priority_fee_per_gas: gas.max_priority_fee_per_gas, gas_limit: gas.gas_limit } };
+    args = { grave_id: graveId, solana: null, evm: { max_fee_per_gas: gas.max_fee_per_gas, max_priority_fee_per_gas: gas.max_priority_fee_per_gas, gas_limit: gas.gas_limit }, ...custom };
   }
   const res = await callContractRaw("raise_grave", args);
+  if (res.failure) throw new BurialError(panicOf(res.failure, "NEAR rejected the raise."), "REJECTED", 400);
   const ev = parseEvents(res.logs);
   if (!ev.some((e) => e.event === "payout_signed")) {
     throw new BurialError("The MPC network did not sign the payout. Try again.", "SIGN_FAILED", 502);
@@ -157,6 +206,8 @@ export async function claimShare(graveId: number, eventId: number) {
   if (!ev) throw new BurialError("Resurrection event not found.", "NOT_FOUND", 404);
   const chain = ev.chain as ChainId;
   const args: Record<string, unknown> = { grave_id: graveId, event_id: eventId, recipient: null, auth: null, solana: null, evm: null };
+  const key = `share:${graveId}:${eventId}`;
+  if (CHAINS[chain].family === "near") return nearPaid(await callContractRaw("claim_share", args, NEAR_PAYOUT_TGAS), key, "claim");
   if (CHAINS[chain].family === "solana") args.solana = await solanaFee(chain);
   else {
     const gas = await evmGas(chain);
@@ -164,7 +215,6 @@ export async function claimShare(graveId: number, eventId: number) {
     if (ossuary) await fundGas(chain, ossuary, 1, 90_000n, gas.maxFee);
     args.evm = { max_fee_per_gas: gas.max_fee_per_gas, max_priority_fee_per_gas: gas.max_priority_fee_per_gas, gas_limit: gas.gas_limit };
   }
-  const key = `share:${graveId}:${eventId}`;
   const before = await registry.payout(key);
   const res = await callContractRaw("claim_share", args);
   if (!parseEvents(res.logs).some((e) => e.event === "payout_signed")) {
@@ -180,6 +230,8 @@ export async function claimBones(eventId: number, holder: string) {
   if (!ev) throw new BurialError("Resurrection event not found.", "NOT_FOUND", 404);
   const chain = ev.chain as ChainId;
   const args: Record<string, unknown> = { event_id: eventId, holder, recipient: null, auth: null, solana: null, evm: null };
+  const key = `bones:${eventId}:${holder}`;
+  if (CHAINS[chain].family === "near") return nearPaid(await callContractRaw("claim_bones", args, NEAR_PAYOUT_TGAS), key, "claim");
   if (CHAINS[chain].family === "solana") args.solana = await solanaFee(chain);
   else {
     const gas = await evmGas(chain);
@@ -187,7 +239,6 @@ export async function claimBones(eventId: number, holder: string) {
     if (ossuary) await fundGas(chain, ossuary, 1, 90_000n, gas.maxFee);
     args.evm = { max_fee_per_gas: gas.max_fee_per_gas, max_priority_fee_per_gas: gas.max_priority_fee_per_gas, gas_limit: gas.gas_limit };
   }
-  const key = `bones:${eventId}:${holder}`;
   const before = await registry.payout(key);
   const res = await callContractRaw("claim_bones", args);
   if (res.failure) {
@@ -209,10 +260,31 @@ export async function claimChainArgs(eventId: number) {
   const ev = (await registry.events()).find((e) => e.id === eventId);
   if (!ev) throw new BurialError("Resurrection event not found.", "NOT_FOUND", 404);
   const chain = ev.chain as ChainId;
+  if (CHAINS[chain].family === "near") return { chain, solana: null, evm: null };
   if (CHAINS[chain].family === "solana") return { chain, solana: await solanaFee(chain), evm: null };
   const gas = await evmGas(chain);
   const ossuary = await registry.ossuary(ev.chain);
   if (ossuary) await fundGas(chain, ossuary, 1, 90_000n, gas.maxFee);
+  return {
+    chain,
+    solana: null,
+    evm: { max_fee_per_gas: gas.max_fee_per_gas, max_priority_fee_per_gas: gas.max_priority_fee_per_gas, gas_limit: gas.gas_limit },
+  };
+}
+
+/**
+ * For a grave owned by a named NEAR account, which raises it from its own
+ * wallet: the fee-payer / gas fields a Solana or Base payout needs. A NEAR
+ * coin needs none.
+ */
+export async function raiseChainArgs(graveId: number) {
+  const g = await registry.grave(graveId);
+  if (!g) throw new BurialError("Grave not found.", "NOT_FOUND", 404);
+  const chain = g.chain as ChainId;
+  if (CHAINS[chain].family === "near") return { chain, solana: null, evm: null };
+  if (CHAINS[chain].family === "solana") return { chain, solana: await solanaFee(chain), evm: null };
+  const gas = await evmGas(chain);
+  await fundGas(chain, g.grave_address, 2, 90_000n, gas.maxFee);
   return {
     chain,
     solana: null,

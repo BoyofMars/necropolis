@@ -48,7 +48,7 @@ export function graveSvg(g: GraveJson, plot: PlotJson | null, now = Date.now() /
   const r = rand(g.id * 7919 + 13);
   const days = Math.max(0, Math.floor((now - Number(g.buried_at)) / 86_400));
   const symbol = esc(plot?.symbol ?? "UNKNOWN");
-  const chain = g.chain.startsWith("sol") ? "SOLANA" : "BASE";
+  const chain = g.chain === "near" ? "NEAR" : g.chain.startsWith("sol") ? "SOLANA" : "BASE";
   const no = String(g.id).padStart(6, "0");
   const date = new Date(Number(g.buried_at) * 1000).toISOString().slice(0, 10);
   const stone = stage === "risen" ? "#2a241a" : "#24211d";

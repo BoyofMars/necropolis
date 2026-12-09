@@ -39,7 +39,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
           <span style={{ fontFamily: "Cormorant", fontWeight: 600, fontSize: 48, color: C.bone2, marginBottom: 14 }}>{no}</span>
         </div>
         <span style={{ fontSize: 30, color: C.bone2, marginTop: 14 }}>
-          {amt} tokens buried on {g.chain.startsWith("sol") ? "Solana" : "Base"}, {new Date(Number(g.buried_at) * 1000).toISOString().slice(0, 10)}
+          {amt} tokens buried on {g.chain === "near" ? "NEAR" : g.chain.startsWith("sol") ? "Solana" : "Base"}, {new Date(Number(g.buried_at) * 1000).toISOString().slice(0, 10)}
         </span>
         {g.epitaph && (
           <span style={{ fontFamily: "Cormorant", fontStyle: "italic", fontSize: 40, color: C.bone3, marginTop: 18 }}>

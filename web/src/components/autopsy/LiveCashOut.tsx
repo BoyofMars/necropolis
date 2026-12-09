@@ -31,7 +31,7 @@ interface Holding {
 }
 
 /** A sent cash-out, kept in this browser so a reload keeps tracking it. */
-interface Sent {
+export interface Sent {
   chain: Origin;
   token: string;
   symbol: string;
@@ -74,7 +74,7 @@ function units(raw: bigint, decimals: number, max = 4): string {
   return `${whole.toLocaleString("en-US")}${frac ? `.${frac}` : ""}`;
 }
 
-function Countdown({ until }: { until: number }) {
+export function Countdown({ until }: { until: number }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -88,7 +88,7 @@ function Countdown({ until }: { until: number }) {
   );
 }
 
-function Checks({ checks }: { checks: QuoteCheck[] }) {
+export function Checks({ checks }: { checks: QuoteCheck[] }) {
   return (
     <ul className="space-y-1 text-xs">
       {checks.map((c) => (
@@ -446,7 +446,12 @@ const STEPS: { label: string; reached: (s: SwapProgress["status"]) => boolean }[
   { label: "Delivered", reached: (s) => s === "SUCCESS" },
 ];
 
-function Tracking({ sent, onDone }: { sent: Sent; onDone: () => void }) {
+/**
+ * A swap in flight, polled from 1Click. `from` names the first step: a wallet
+ * transfer here, a grave's raise on the grave page. `refundTo` says where a
+ * refund lands.
+ */
+export function Tracking({ sent, onDone, from = STEPS[0].label, refundTo = "your wallet" }: { sent: Sent; onDone: () => void; from?: string; refundTo?: string }) {
   const status = useQuery({
     queryKey: ["cashout-status", sent.depositAddress],
     queryFn: () => post<SwapProgress>("/api/intents/status", { depositAddress: sent.depositAddress }),
@@ -469,7 +474,7 @@ function Tracking({ sent, onDone }: { sent: Sent; onDone: () => void }) {
           return (
             <li key={step.label} className={cx("flex gap-2", on ? "text-bone" : "text-bone-4")}>
               <span aria-hidden>{on ? "●" : "○"}</span>
-              {step.label}
+              {step.label === STEPS[0].label ? from : step.label}
               {step.label === STEPS[0].label && (
                 <a href={origin.explorer.tx(sent.tx)} target="_blank" rel="noreferrer" className="text-ember hover:underline">
                   transaction
@@ -487,10 +492,10 @@ function Tracking({ sent, onDone }: { sent: Sent; onDone: () => void }) {
       {s?.status === "INCOMPLETE_DEPOSIT" && <p className="text-sm text-bone-3">The deposit came up short of the quote. NEAR Intents refunds it by the deadline.</p>}
       {s?.status === "REFUNDED" && (
         <p className="text-sm text-bone-3">
-          The swap couldn&rsquo;t fill, so NEAR Intents refunded {s.refundedAmountFormatted ?? "the coin"} ${sent.symbol} to your wallet.
+          The swap couldn&rsquo;t fill, so NEAR Intents refunded {s.refundedAmountFormatted ?? "the coin"} ${sent.symbol} to {refundTo}.
         </p>
       )}
-      {s?.status === "FAILED" && <p className="text-sm text-danger">NEAR Intents reports the swap failed. Check the deposit transaction; refunds go to your wallet.</p>}
+      {s?.status === "FAILED" && <p className="text-sm text-danger">NEAR Intents reports the swap failed. Check the deposit transaction; refunds go to {refundTo}.</p>}
       {status.isError && <p className="text-sm text-bone-3">{(status.error as Error).message}</p>}
       <p className="text-xs text-bone-4">
         Deposit address <Mono>{shortAddress(sent.depositAddress, 6, 6)}</Mono>. Status from NEAR Intents 1Click{s?.updatedAt ? `, ${new Date(s.updatedAt).toLocaleTimeString()}` : ""}.

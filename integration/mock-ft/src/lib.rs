@@ -18,16 +18,24 @@ enum Key {
 #[derive(PanicOnDefault)]
 pub struct Contract {
     token: FungibleToken,
+    name: String,
+    symbol: String,
 }
 
 #[near]
 impl Contract {
+    /// `name` and `symbol` default to "Necropolis Test Coin" and DEAD, so
+    /// more than one test coin can live on testnet under its own name.
     #[init]
-    pub fn new(owner_id: AccountId, total_supply: U128) -> Self {
+    pub fn new(owner_id: AccountId, total_supply: U128, name: Option<String>, symbol: Option<String>) -> Self {
         let mut token = FungibleToken::new(Key::Token);
         token.internal_register_account(&owner_id);
         token.internal_deposit(&owner_id, total_supply.0);
-        Self { token }
+        Self {
+            token,
+            name: name.unwrap_or_else(|| "Necropolis Test Coin".to_string()),
+            symbol: symbol.unwrap_or_else(|| "DEAD".to_string()),
+        }
     }
 }
 
@@ -36,8 +44,8 @@ impl FungibleTokenMetadataProvider for Contract {
     fn ft_metadata(&self) -> FungibleTokenMetadata {
         FungibleTokenMetadata {
             spec: FT_METADATA_SPEC.to_string(),
-            name: "Necropolis Test Coin".to_string(),
-            symbol: "DEAD".to_string(),
+            name: self.name.clone(),
+            symbol: self.symbol.clone(),
             icon: None,
             reference: None,
             reference_hash: None,

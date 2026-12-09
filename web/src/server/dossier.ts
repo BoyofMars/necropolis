@@ -1,5 +1,5 @@
 import type { ChainId, TokenRef } from "@/core/chains";
-import { CHAINS, normalizeToken } from "@/core/chains";
+import { CHAINS, normalizeToken, TokenIdentityError } from "@/core/chains";
 import { diagnose, type Diagnosis } from "@/core/death";
 import { registry } from "@/core/near";
 import { simulatedDossier, testBag, TEST_BAGS } from "@/core/testnet";
@@ -76,7 +76,9 @@ async function mainnetDossier(ref: TokenRef, opts: DossierOptions): Promise<Toke
   }
   let safety: TokenDossier["safety"];
   if (opts.safety) {
-    safety = ref.chain === "sol" ? await solanaSafety(ref.address, jup) : await baseSafety(ref.address);
+    if (ref.chain === "sol") safety = await solanaSafety(ref.address, jup);
+    else if (ref.chain === "base") safety = await baseSafety(ref.address);
+    else gaps.push("Holder and authority checks cover Solana and Base coins only.");
   }
   return { profile, vitals, history, historySource, safety, fetchedAt: Date.now(), gaps };
 }
@@ -114,6 +116,7 @@ export async function scanWallet(chain: ChainId, owner: string, opts: { fresh?: 
   const info = CHAINS[chain];
   const gaps: string[] = [];
   let holdings: Holding[] = [];
+  if (info.family === "near") throw new TokenIdentityError("Wallet scans cover Solana and Base. Bury a NEAR coin from /bury/near.", "UNKNOWN_CHAIN");
   if (info.family === "solana") holdings = await solanaHoldings(chain as "sol" | "sol-devnet", owner, opts);
   else holdings = await baseHoldings(chain as "base" | "base-sepolia", owner, opts);
 

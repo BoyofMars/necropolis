@@ -32,6 +32,7 @@ import { Candles } from "./Candles";
 import { GraveAccount } from "./GraveAccount";
 import { Keeper } from "./Keeper";
 import { MarketProof, MPC_READ_CHECKS } from "./MarketProof";
+import { Raise } from "./Raise";
 
 interface Bundle {
   grave: GraveJson;
@@ -99,6 +100,7 @@ export function GraveView({ id }: { id: number }) {
 
   const { grave: g, plot, events, binding, reading, bones, genesis, inside } = q.data;
   const ch = CHAINS[g.chain as ChainId];
+  const nearCoin = ch.family === "near";
   const stage = graveStage(g, plot);
   // Ownership follows the NEAR owner id (which changes on transfer), not the burier.
   const mine = ownerIds(w).includes(g.owner_id);
@@ -235,7 +237,7 @@ export function GraveView({ id }: { id: number }) {
           )}
 
           {/* raising */}
-          {plot?.state.kind === "RISEN" && <Raise g={g} onDone={refresh} />}
+          {plot?.state.kind === "RISEN" && <Raise g={g} symbol={plot.symbol} mine={mine} onDone={refresh} />}
 
           {/* owner actions, wallet-signed */}
           {mine && <Keeper g={g} inside={inside} onDone={refresh} />}
@@ -269,12 +271,21 @@ export function GraveView({ id }: { id: number }) {
             <h2 className="font-display text-2xl text-bone">Proof</h2>
             <dl className="mt-4 space-y-3 text-sm">
               {[
-                ["Burial transaction", <a key="1" className="font-mono text-ember hover:underline" href={ch.explorer.tx(g.deposit_tx)} target="_blank" rel="noreferrer">{shortAddress(g.deposit_tx, 10, 8)} ↗</a>],
-                ["Grave address", <a key="2" className="font-mono text-ember hover:underline" href={ch.explorer.address(g.grave_address)} target="_blank" rel="noreferrer">{shortAddress(g.grave_address, 10, 8)} ↗</a>],
-                ["Derivation", <span key="3" className="break-all font-mono text-xs text-bone-2">{CONTRACT_ID} · {g.path}</span>],
-                ["MPC attestation", <span key="4" className="break-all font-mono text-xs text-bone-2">sha256 payload {g.proof_hash}</span>],
-                ["Signer network", <a key="5" className="font-mono text-ember hover:underline" href={nearAccountUrl(MPC_SIGNER)} target="_blank" rel="noreferrer">{MPC_SIGNER} ↗</a>],
-                ["Owner", <span key="6" className="break-all font-mono text-xs text-bone-2">{g.owner_id} <span className="text-bone-4">(= {shortAddress(g.origin_owner, 6, 6)} on {ch.name})</span></span>],
+                ...(nearCoin
+                  ? [
+                      ["Burial", <span key="1" className="font-mono text-xs text-bone-2">ft_transfer_call from {g.origin_owner}, {g.deposit_tx}</span>],
+                      ["Held by", <a key="2" className="font-mono text-ember hover:underline" href={ch.explorer.address(CONTRACT_ID)} target="_blank" rel="noreferrer">{CONTRACT_ID}, in its own {plot?.symbol ? `$${plot.symbol}` : ""} balance ↗</a>],
+                      ["Grave path", <span key="3" className="break-all font-mono text-xs text-bone-2">{g.path}</span>],
+                      ["Attestation", <span key="4" className="text-xs text-bone-2">None needed: NEAR delivered the coin to the contract&rsquo;s <span className="font-mono">ft_on_transfer</span>, which minted this grave in the same call.</span>],
+                    ]
+                  : [
+                      ["Burial transaction", <a key="1" className="font-mono text-ember hover:underline" href={ch.explorer.tx(g.deposit_tx)} target="_blank" rel="noreferrer">{shortAddress(g.deposit_tx, 10, 8)} ↗</a>],
+                      ["Grave address", <a key="2" className="font-mono text-ember hover:underline" href={ch.explorer.address(g.grave_address)} target="_blank" rel="noreferrer">{shortAddress(g.grave_address, 10, 8)} ↗</a>],
+                      ["Derivation", <span key="3" className="break-all font-mono text-xs text-bone-2">{CONTRACT_ID} · {g.path}</span>],
+                      ["MPC attestation", <span key="4" className="break-all font-mono text-xs text-bone-2">sha256 payload {g.proof_hash}</span>],
+                      ["Signer network", <a key="5" className="font-mono text-ember hover:underline" href={nearAccountUrl(MPC_SIGNER)} target="_blank" rel="noreferrer">{MPC_SIGNER} ↗</a>],
+                    ]),
+                ["Owner", <span key="6" className="break-all font-mono text-xs text-bone-2">{g.owner_id}{g.owner_id !== g.origin_owner && <span className="text-bone-4"> (= {shortAddress(g.origin_owner, 6, 6)} on {ch.name})</span>}</span>],
                 ["NEAR record", <a key="7" className="font-mono text-ember hover:underline" href={nearAccountUrl(CONTRACT_ID)} target="_blank" rel="noreferrer">{CONTRACT_ID} · get_grave({g.id}) ↗</a>],
               ].map(([k, v]) => (
                 <div key={k as string} className="grid gap-1 sm:grid-cols-[170px_1fr]">
@@ -283,7 +294,7 @@ export function GraveView({ id }: { id: number }) {
                 </div>
               ))}
             </dl>
-            <Link href="/proof" className="mt-4 inline-block text-sm text-ember hover:underline">Re-derive this address yourself →</Link>
+            <Link href="/proof" className="mt-4 inline-block text-sm text-ember hover:underline">{nearCoin ? "Check this grave yourself →" : "Re-derive this address yourself →"}</Link>
           </Panel>
         </div>
       </div>
@@ -389,54 +400,6 @@ function Seance({ plotId, onChange, state, realPool }: { plotId: string; onChang
         </p>
       )}
     </div>
-  );
-}
-
-function Raise({ g, onDone }: { g: GraveJson; onDone: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [res, setRes] = useState<{ txs: string[]; nearTx?: string } | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const ch = CHAINS[g.chain as ChainId];
-  return (
-    <Panel className="border-ember/40 p-6">
-      <h2 className="font-display text-3xl ember-text">Risen.</h2>
-      <p className="mt-2 text-bone-2">
-        This plot met every condition of the rite. Raising the grave asks NEAR&rsquo;s MPC network to sign the payout from the grave address:
-        {" "}<span className="text-bone">{tokenAmount(BigInt(g.amount) - BigInt(g.tithe), g.decimals)}</span> to the owner,{" "}
-        <span className="text-bone">{tokenAmount(g.tithe, g.decimals)}</span> to the ossuary.
-      </p>
-      {res ? (
-        <div className="mt-4 space-y-1 text-sm">
-          {res.txs.map((t) => (
-            <a key={t} className="block font-mono text-ember hover:underline" href={t === "already-broadcast" ? "#" : ch.explorer.tx(t)} target="_blank" rel="noreferrer">
-              {t === "already-broadcast" ? "Already broadcast" : `${shortAddress(t, 10, 8)} ↗`}
-            </a>
-          ))}
-        </div>
-      ) : (
-        <Button
-          className="mt-5"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            setErr(null);
-            try {
-              const r = await post<{ txs: string[]; nearTx?: string }>("/api/raise", { graveId: g.id });
-              setRes(r);
-              onDone();
-            } catch (e) {
-              setErr((e as Error).message);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          {busy ? "MPC network signing…" : g.raised ? "Re-broadcast payout" : "Raise this grave"}
-        </Button>
-      )}
-      {err && <p className="mt-3 text-sm text-danger">{err}</p>}
-      <p className="mt-3 text-xs text-bone-4">Anyone can raise a risen grave. The payout always goes to the grave&rsquo;s owner.</p>
-    </Panel>
   );
 }
 

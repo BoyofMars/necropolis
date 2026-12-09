@@ -3,9 +3,10 @@
 /**
  * Optional NEAR wallet (HOT, Intear, MyNearWallet) via NEAR's wallet
  * selector. Nobody needs it to bury: Solana and Base users keep their own
- * wallets. It's for NEAR-native users who want to hold graves and $BONES in a
- * named NEAR account, act as a grave's keeper with a NEAR transaction, send
- * BONES with ft_transfer, and open a crypt with a NEP-413 signature.
+ * wallets. It's for NEAR-native users who want to bury a NEAR coin with
+ * ft_transfer_call, hold graves and $BONES in a named NEAR account, act as a
+ * grave's keeper with a NEAR transaction, send BONES with ft_transfer, and
+ * open a crypt with a NEP-413 signature.
  *
  * The selector loads on demand, so pages that never touch it stay light.
  */
@@ -27,12 +28,28 @@ export interface Nep413 {
   nonce: string;
 }
 
+export interface NearAction {
+  method: string;
+  args: Record<string, unknown>;
+  deposit?: bigint;
+  tgas?: number;
+}
+
+/** A sent transaction. Empty when the wallet redirected away and can't report back. */
+export interface NearSent {
+  hash: string;
+  /** every log of the transaction, receipts included */
+  logs: string[];
+}
+
 interface NearWalletCtx {
   accountId: string | null;
   connect: () => Promise<void>;
   disconnect: () => Promise<void>;
   /** Call the Necropolis contract from the connected account; resolves to the tx hash. */
   call: (method: string, args: Record<string, unknown>, opts?: { deposit?: bigint; tgas?: number }) => Promise<string>;
+  /** One transaction of function calls to any contract (a token, say), from the connected account. */
+  send: (receiverId: string, actions: NearAction[]) => Promise<NearSent>;
   /** NEP-413 signature over `message`, addressed to the contract. */
   signMessage: (message: string) => Promise<Nep413>;
 }
@@ -84,7 +101,7 @@ export function NearWalletProvider({ children }: { children: ReactNode }) {
         const modal = setupModal(selector, {
           contractId: CONTRACT_ID,
           theme: "auto",
-          description: "Hold graves and $BONES in a NEAR account. Burying still happens from your Solana or Base wallet.",
+          description: "Bury a NEAR coin, or hold graves and $BONES in a NEAR account. Solana and Base coins are buried from their own wallets.",
         });
         selector.store.observable.subscribe((s) => setAccountId(s.accounts.find((a) => a.active)?.accountId ?? s.accounts[0]?.accountId ?? null));
         selectorRef.current = { selector, modal };
@@ -123,6 +140,19 @@ export function NearWalletProvider({ children }: { children: ReactNode }) {
         const failed = failureOf(outcome);
         if (failed) throw new Error(failed);
         return (outcome as { transaction?: { hash?: string } } | void)?.transaction?.hash ?? "";
+      },
+      send: async (receiverId, actions) => {
+        const { selector } = await load();
+        const w = await selector.wallet();
+        const { actionCreators } = await import("@near-js/transactions");
+        const outcome = await w.signAndSendTransaction({
+          receiverId,
+          actions: actions.map((a) => actionCreators.functionCall(a.method, a.args, BigInt(a.tgas ?? 100) * TGAS, a.deposit ?? 0n)),
+        });
+        const failed = failureOf(outcome);
+        if (failed) throw new Error(failed);
+        const o = outcome as { transaction?: { hash?: string }; receipts_outcome?: { outcome: { logs: string[] } }[] } | void;
+        return { hash: o?.transaction?.hash ?? "", logs: (o?.receipts_outcome ?? []).flatMap((r) => r.outcome.logs) };
       },
       signMessage: async (message) => {
         const { selector } = await load();

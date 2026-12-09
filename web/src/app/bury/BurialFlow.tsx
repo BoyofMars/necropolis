@@ -198,6 +198,9 @@ export function BurialFlow() {
         One native transaction from the wallet you already use. The token goes to its own grave address on its own chain;
         NEAR verifies it and mints your grave. No bridge, no NEAR wallet.
       </p>
+      <p className="mt-2 text-sm text-bone-3">
+        A NEAR coin? <Link href="/bury/near" className="text-ember hover:underline">Bury it from your NEAR wallet →</Link>
+      </p>
       {NETWORK === "testnet" && (
         <div className="mt-6">
           <Notice tone="warn">
@@ -216,7 +219,7 @@ export function BurialFlow() {
               holdings={holdings.data}
               loading={holdings.isLoading}
               error={holdings.error as Error | null}
-              onConnect={() => open(family ?? undefined)}
+              onConnect={() => open(family === "solana" || family === "evm" ? family : undefined)}
               onPick={(chain, token) => router.replace(`/bury?chain=${chain}&token=${token}`)}
               selected={selected}
               pct={pct}
