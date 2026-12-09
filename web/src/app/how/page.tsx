@@ -39,7 +39,11 @@ export default function How() {
       <h1 className="mt-3 font-display text-5xl leading-tight text-bone sm:text-6xl">The whole mechanism, in plain words.</h1>
       <p className="mt-4 text-lg text-bone-2">
         {BRAND.name} turns a dead memecoin into a position. You bury it on its own chain, NEAR verifies the burial, and if the coin
-        objectively comes back you get most of it back, while every other grave shares the rest.
+        objectively comes back you get most of it back, while every other grave shares the rest. Just want to use it? Read the{" "}
+        <Link href="/guide" className="text-ember hover:underline">
+          guide
+        </Link>
+        .
       </p>
       <nav className="mt-8 flex flex-wrap gap-2 text-sm" aria-label="On this page">
         {[

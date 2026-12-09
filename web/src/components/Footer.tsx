@@ -138,6 +138,7 @@ export function Footer() {
             {
               title: "The rules",
               links: [
+                ["Guide: using Necropolis", "/guide"],
                 ["How it works", "/how"],
                 ["Death methodology", "/how#methodology"],
                 ["Economics", "/how#economics"],

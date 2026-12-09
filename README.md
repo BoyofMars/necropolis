@@ -38,6 +38,8 @@ Built at **NEAR HACKATHON** (November 2026) for **Memecoins With Mechanics**, **
 
 ## Try it in five minutes
 
+*New to it? The [guide](https://necropolis.wtf/guide) walks through every step: finding the dead in a wallet, burying, a rising, $BONES and selling a grave.*
+
 0. **Don't trust any of this. Check it.** [`/verify`](https://necropolis.wtf/verify) re-derives every vault address, finds every deposit on its own chain, confirms every grave account has no keys, that $BONES supply equals minted minus burned and that the contract itself has no keys left, straight from NEAR, Solana and Base RPCs. `npm run verify` does the same in a terminal. Below it are the attacks we sent to the contract and the transactions in which it refused them.
 1. **Try it yourself, no wallet.** On the live app, **Connect → Use a throwaway wallet**, then [`/bury`](https://necropolis.wtf/bury): claim test bags (they show up within seconds), bury one, and your grave (with its own account and BONES) is minted in about 20 seconds. Already on NEAR? Connect a NEAR wallet to hold graves and BONES in your account.
 2. **A rising judged by NEAR MPC, not by us.** Open [`/grave/3`](https://necropolis.wtf/grave/3). $NGMI trades in a real Raydium pool on Solana devnet. NEAR's MPC network read the pool, both vaults and the mint in one request, and the contract computed liquidity and market cap itself. The plot rose on those numbers. The page shows the pool, the MPC payload hash and the transactions ([proof below](#a-rising-judged-on-numbers-near-mpc-read-from-solana)).
