@@ -24,11 +24,16 @@ export const CASHOUT_DESTINATIONS: CashoutDestination[] = [
   { id: "usdc-arb", chain: "Arbitrum", label: "USDC on Arbitrum", assetId: "nep141:arb-0xaf88d065e77c8cc2239327c5edb3a432268e5831.omft.near", decimals: 6 },
 ];
 
-export const CASHOUT_SIZES_USD = [50, 250, 1000];
+export const CASHOUT_SIZES_USD = [50, 100, 1000];
+export const CASHOUT_DEFAULT_USD = 100;
 export const CASHOUT_MAX_USD = 10_000;
 
-/** A listed Solana memecoin to point testnet pages at, so a quote is one click away. */
-export const CASHOUT_EXAMPLE = { chain: "sol", address: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", symbol: "WIF" } as const;
+/**
+ * A listed Solana memecoin to point testnet pages at, so a quote is one click
+ * away. BOME quoted at every size above in December 2026; WIF and TRUMP ran out
+ * of solver liquidity past about $100.
+ */
+export const CASHOUT_EXAMPLE = { chain: "sol", address: "ukHH6c7mMyiWCf1b9pnWe25TSpkDDt3H5pQZgZ74J82", symbol: "BOME" } as const;
 
 export function isCashoutDestination(v: string): v is CashoutDestinationId {
   return CASHOUT_DESTINATIONS.some((d) => d.id === v);

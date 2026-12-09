@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { cx, Panel } from "@/components/ui";
 import {
+  CASHOUT_DEFAULT_USD,
   CASHOUT_DESTINATIONS,
   CASHOUT_EXAMPLE,
   CASHOUT_SIZES_USD,
@@ -20,6 +21,10 @@ const MAINNET = new Set(["sol", "base"]);
 function amount(n: number): string {
   if (!Number.isFinite(n)) return "—";
   return n >= 10_000 ? compact(n) : n.toLocaleString("en-US", { maximumFractionDigits: n >= 100 ? 2 : 4 });
+}
+
+function usdc(n: number): string {
+  return Number.isFinite(n) ? n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—";
 }
 
 function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
@@ -42,7 +47,7 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
  */
 export function CashOut({ chain, address, symbol }: { chain: string; address: string; symbol: string }) {
   const mainnet = MAINNET.has(chain);
-  const [size, setSize] = useState(250);
+  const [size, setSize] = useState(CASHOUT_DEFAULT_USD);
   const [to, setTo] = useState<CashoutDestinationId>(chain === "base" ? "usdc-base" : "usdc-sol");
   const q = useQuery({
     queryKey: ["cashout", chain, address, size, to],
@@ -81,8 +86,10 @@ export function CashOut({ chain, address, symbol }: { chain: string; address: st
           <p className="mt-2 text-sm text-bone-2">
             When a grave rises, its 80% lands in the owner&rsquo;s wallet as ${symbol} itself.{" "}
             {r?.status === "unlisted"
-              ? `$${symbol} isn't listed on NEAR Intents, so there's no one-step route to a stablecoin. Sell it wherever it trades.`
-              : `If $${symbol} is listed on NEAR Intents, one deposit swaps it to USDC on another chain, settled by NEAR's solver network.`}
+              ? `$${symbol} isn't listed on NEAR Intents, so there's no one-step route to a stablecoin. Sell it wherever it still trades.`
+              : r
+                ? `$${symbol} is listed on NEAR Intents, so one deposit can swap it to USDC on Solana, Base, NEAR or Arbitrum, settled by NEAR's solver network.`
+                : `If $${symbol} is listed on NEAR Intents, one deposit can swap it to USDC on another chain, settled by NEAR's solver network.`}
           </p>
 
           {(!r || listed) && (
@@ -127,15 +134,15 @@ export function CashOut({ chain, address, symbol }: { chain: string; address: st
                 <div className="flex items-baseline justify-between gap-3">
                   <dt className="text-bone-4">You&rsquo;d get</dt>
                   <dd className="text-right">
-                    <span className="font-display text-xl tabular text-bone">{amount(r.receiveAmount)} USDC</span>
+                    <span className="font-display text-xl tabular text-bone">{usdc(r.receiveAmount)} USDC</span>
                     <span className="block text-xs text-bone-3">
-                      on {dest.chain} · at least {amount(r.minReceiveAmount)}
+                      on {dest.chain} · at least {usdc(r.minReceiveAmount)}
                     </span>
                   </dd>
                 </div>
-                <div className="flex items-baseline justify-between gap-3 border-t border-line pt-3 text-xs text-bone-3">
-                  <span>Arrives in about {r.seconds} s</span>
-                  <span>Costs {r.costPct.toFixed(2)}%: fees, spread and price impact</span>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-line pt-3 text-xs text-bone-3">
+                  <span className="whitespace-nowrap">Arrives in about {r.seconds} s</span>
+                  <span>Costs {r.costPct.toFixed(2)}% in fees, spread and price impact</span>
                 </div>
               </dl>
             ) : r?.status === "unlisted" ? (
@@ -152,7 +159,7 @@ export function CashOut({ chain, address, symbol }: { chain: string; address: st
             ) : null}
           </div>
 
-          <p className="mt-3 text-xs text-bone-4">
+          <p className={cx("mt-3 text-xs text-bone-4", r?.status === "unlisted" && "hidden")}>
             A dry-run quote from NEAR Intents 1Click{r?.status === "quoted" ? `, ${new Date(r.quotedAt).toLocaleTimeString()}` : ""}. Nothing is
             signed, reserved or sent, and Necropolis takes no cut. Mainnet only.
           </p>
