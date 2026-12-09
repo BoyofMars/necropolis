@@ -387,7 +387,7 @@ export default function Landing() {
         <div className="mx-auto max-w-[1200px] px-4 py-24 text-center sm:px-6">
           <Reveal>
             <h2 className="mx-auto max-w-2xl font-display text-5xl leading-tight text-bone sm:text-6xl">Somewhere in your wallet, something has died.</h2>
-            <p className="mx-auto mt-5 max-w-xl text-bone-2">{BRAND.tagline} Burials currently run on Solana devnet and Base Sepolia, with real NEAR testnet verification.</p>
+            <p className="mx-auto mt-5 max-w-xl text-bone-2">{BRAND.tagline} Burials currently run on Solana devnet, with real NEAR testnet verification.</p>
             <div className="mt-8 flex flex-wrap justify-center gap-3">
               <ButtonLink href="/scan" size="lg">Scan a wallet</ButtonLink>
               <ButtonLink href="/bury" variant="ghost" size="lg">Bury a test bag</ButtonLink>
