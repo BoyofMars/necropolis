@@ -155,7 +155,9 @@ export async function observeMarket(
     const events = parseEvents(res.logs);
     if (res.failure) {
       const m = JSON.stringify(res.failure);
-      throw new Error(m.match(/Smart contract panicked: ([^"\\]+)/)?.[1] ?? "NEAR rejected the market reading");
+      const why = m.match(/Smart contract panicked: ([^"\\]+)/)?.[1] ?? "NEAR rejected the market reading";
+      // keep the tx: a timed-out MPC read still ran (and logged) the contract's side
+      throw Object.assign(new Error(why), { nearTx: res.hash });
     }
     last = {
       nearTx: res.hash,

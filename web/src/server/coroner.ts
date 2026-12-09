@@ -209,7 +209,7 @@ export async function coronerTick(o: CoronerOptions): Promise<CoronerAction[]> {
           : "sent";
       actions.push({ kind, target: plotId, outcome, nearTx: res.hash });
     } catch (e) {
-      actions.push({ kind: "observe", target: plotId, outcome: `error: ${(e as Error).message}` });
+      actions.push({ kind: "observe", target: plotId, outcome: `error: ${(e as Error).message}`, nearTx: (e as { nearTx?: string }).nearTx || undefined });
     }
   }
   return actions;

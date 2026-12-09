@@ -11,6 +11,20 @@ import type { ContractChain, QuorumJson } from "./near";
 
 const CHAINS: readonly ContractChain[] = ["sol", "base", "sol-devnet", "base-sepolia"];
 
+/**
+ * The coroners a runner signs for, from its config: every `--account <id>`
+ * (repeatable, comma lists allowed), else `CORONER_NEAR_ACCOUNTS` (a comma
+ * list), else `CORONER_NEAR_ACCOUNT`. Order kept, duplicates dropped.
+ */
+export function coronerAccounts(argv: readonly string[], env: Readonly<Record<string, string | undefined>>): string[] {
+  const flags = argv.flatMap((a, i) => {
+    if (a === "--account") return argv[i + 1] !== undefined && !argv[i + 1].startsWith("--") ? [argv[i + 1]] : [];
+    return a.startsWith("--account=") ? [a.slice("--account=".length)] : [];
+  });
+  const raw = flags.length > 0 ? flags : [env.CORONER_NEAR_ACCOUNTS || env.CORONER_NEAR_ACCOUNT || ""];
+  return [...new Set(raw.flatMap((s) => s.split(/[\s,]+/)).filter(Boolean))];
+}
+
 /** Don't file a report next to one that is about to expire, or that would expire before it counts. */
 export const FRESHNESS_MARGIN_SECS = 60;
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseAppraisalKey, parseGravePath, parseReportKey, shouldAppraise, shouldReport, waitingOn } from "@/core/coroner";
+import { coronerAccounts, parseAppraisalKey, parseGravePath, parseReportKey, shouldAppraise, shouldReport, waitingOn } from "@/core/coroner";
 import { gravePath, plotId } from "@/core/near";
 
 const ME = "necropolis-coroner-2.testnet";
@@ -90,5 +90,38 @@ describe("when to report a plot's vital signs", () => {
 
   it("never files a report that isn't later than its last one", () => {
     expect(shouldReport([{ coroner: SEXTON, t: NOW + 30 }, { coroner: ME, t: NOW + 1_000 }], ME, Q, NOW)).toBe(false);
+  });
+});
+
+describe("a runner signing for several coroners", () => {
+  it("takes every --account, repeated or comma-listed, in order and once each", () => {
+    const argv = ["--account", "a.testnet,b.testnet", "--once", "--account=c.testnet", "--account", "a.testnet"];
+    expect(coronerAccounts(argv, {})).toEqual(["a.testnet", "b.testnet", "c.testnet"]);
+  });
+
+  it("falls back to CORONER_NEAR_ACCOUNTS, then CORONER_NEAR_ACCOUNT", () => {
+    expect(coronerAccounts([], { CORONER_NEAR_ACCOUNTS: "a.testnet, b.testnet c.testnet", CORONER_NEAR_ACCOUNT: "z.testnet" })).toEqual([
+      "a.testnet",
+      "b.testnet",
+      "c.testnet",
+    ]);
+    expect(coronerAccounts([], { CORONER_NEAR_ACCOUNT: "z.testnet" })).toEqual(["z.testnet"]);
+    expect(coronerAccounts(["--account", "x.testnet"], { CORONER_NEAR_ACCOUNTS: "a.testnet" })).toEqual(["x.testnet"]);
+  });
+
+  it("names nobody when nothing is configured, and never takes a flag for an account", () => {
+    expect(coronerAccounts([], {})).toEqual([]);
+    expect(coronerAccounts(["--account", "--once"], {})).toEqual([]);
+  });
+
+  it("lets each coroner of a quorum of three report on its own", () => {
+    const q3 = { min_coroners: 3, max_report_age_secs: 600 };
+    // the Sexton reported; both other coroners still have to
+    expect(shouldReport([{ coroner: SEXTON, t: NOW - 5 }], ME, q3, NOW)).toBe(true);
+    expect(shouldReport([{ coroner: SEXTON, t: NOW - 5 }], OTHER, q3, NOW)).toBe(true);
+    // one of them did: the last one completes the quorum, the first waits
+    const two = [{ coroner: SEXTON, t: NOW - 5 }, { coroner: ME, t: NOW - 2 }];
+    expect(shouldReport(two, OTHER, q3, NOW)).toBe(true);
+    expect(shouldReport(two, ME, q3, NOW)).toBe(false);
   });
 });
