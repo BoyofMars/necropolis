@@ -14,8 +14,9 @@ import { PrefsProvider } from "@/lib/prefs";
 const SOLANA_ENDPOINT =
   process.env.NEXT_PUBLIC_SOLANA_RPC_URL ?? (NETWORK === "mainnet" ? "https://api.mainnet-beta.solana.com" : "https://api.devnet.solana.com");
 
+// Base mainnet is always there: cashing out through NEAR Intents sends from it, even on the testnet deployment.
 export const wagmiConfig = createConfig({
-  chains: NETWORK === "mainnet" ? [base] : [baseSepolia],
+  chains: NETWORK === "mainnet" ? [base, baseSepolia] : [baseSepolia, base],
   connectors: [injected({ shimDisconnect: true })],
   transports: { [base.id]: http(), [baseSepolia.id]: http() },
   ssr: true,
