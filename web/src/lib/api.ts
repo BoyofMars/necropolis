@@ -37,6 +37,8 @@ export interface TokenResponse {
   eligibility: Eligibility;
   plot: PlotJson | null;
   graves: GraveJson[];
+  /** NEAR AI second opinions are switched on (NEAR_AI_API_KEY is set). */
+  secondOpinion?: boolean;
 }
 
 export type { ScanResult };

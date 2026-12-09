@@ -136,6 +136,11 @@ export default function Privacy() {
               k: "You ask for a cash-out quote",
               v: "The token and the amount. NEAR Intents 1Click gets them with placeholder addresses, never yours.",
             },
+            {
+              k: "You ask for a second opinion",
+              v: "The token's public market numbers and our model's verdict go to NEAR AI Cloud, which answers from inside a hardware enclave. Only when you press Ask.",
+              note: "Nothing about you is sent. The answer is cached in memory and at our CDN for hours, so the next visitor sees the same one.",
+            },
           ]}
         />
       </Section>
@@ -156,6 +161,10 @@ export default function Privacy() {
               k: "Token logos",
               v: "Load straight from wherever each token's metadata points: DexScreener's image CDN, IPFS gateways and others. Those hosts see your IP address and our domain.",
               note: "Our Referrer-Policy keeps the rest of the URL, including any wallet address in it, from them.",
+            },
+            {
+              k: "NEAR AI Cloud",
+              v: "Sees a token's public market numbers when someone asks for a second opinion. It gets them from our server, not from your browser.",
             },
             { k: "Fonts", v: "Served by us (built in with next/font), so no request goes to Google." },
             {
@@ -191,7 +200,8 @@ export default function Privacy() {
           </li>
           <li>
             The server&rsquo;s only logging is <Code>console.error</Code> for unexpected errors, in{" "}
-            <A href={`${SRC}/src/server/respond.ts`}>respond.ts</A>. Its memory cache is in <A href={`${SRC}/src/server/http.ts`}>http.ts</A>.
+            <A href={`${SRC}/src/server/respond.ts`}>respond.ts</A>, and for NEAR AI refusing a request, in{" "}
+            <A href={`${SRC}/src/server/nearai.ts`}>nearai.ts</A>. Its memory cache is in <A href={`${SRC}/src/server/http.ts`}>http.ts</A>.
           </li>
           <li>
             Security headers, including the Referrer-Policy, are in <A href={`${SRC}/next.config.ts`}>next.config.ts</A>.

@@ -20,7 +20,7 @@ Built at **NEAR HACKATHON** (November 2026) for **Memecoins With Mechanics**, **
 | **Token** | **$BONES**, NEP-141 on `necropolis.testnet` (`ft_metadata`, `ft_balance_of`, `ft_transfer`, `ft_transfer_call`). Rules: `get_bones_rules`, log: `get_bones_log` |
 | **NFT** | Graves, NEP-171/177 on `necropolis.testnet`. Grave *N* controls `gN.necropolis.testnet`, a NEAR account with no access keys |
 | **Judge desk** | [`/verify`](https://necropolis.wtf/verify) or `cd web && npm run verify`: every live claim in this README, re-checked from public RPCs (**11/11 hold**) |
-| **Tests** | 58 contract (`cargo test --lib`) · 3 sandbox ([`integration/`](integration): the compiled contract runs the full ritual through real cross-contract promises) · 39 unit in 9 files (`npm test`) · 9 Playwright smoke (desktop + mobile) · typecheck and lint clean · [CI](.github/workflows/ci.yml) on every push |
+| **Tests** | 58 contract (`cargo test --lib`) · 3 sandbox ([`integration/`](integration): the compiled contract runs the full ritual through real cross-contract promises) · 47 unit in 10 files (`npm test`) · 9 Playwright smoke (desktop + mobile) · typecheck and lint clean · [CI](.github/workflows/ci.yml) on every push |
 | **For AI reviewers** | [Five-minute evaluation](#for-ai-reviewers) below, and [`AGENTS.md`](AGENTS.md) |
 | **Since the hackathon** | A v2 contract on the [`v2`](https://github.com/BoyofMars/necropolis/tree/v2) branch: NEAR MPC reads pump.fun, PumpSwap and Raydium AMM v4 markets, and coroners report as a quorum. Deployed to NEAR testnet on 9 December 2026 as `necropolis-v2.testnet`; the app still runs v1, and a review found the quorum needs fixes before it survives a dishonest coroner. The judged build is the [`hackathon-submission`](https://github.com/BoyofMars/necropolis/tree/hackathon-submission) tag and the locked contract above. [Details](#since-the-hackathon) |
 
@@ -57,7 +57,7 @@ Claude Code and Codex screen this project first. Everything below runs from a fr
 | # | Run | Expect | Needs |
 |---|---|---|---|
 | 1 | `cd contract && cargo test --lib` | `test result: ok. 58 passed` | Rust ≥ 1.95 |
-| 2 | `cd web && npm ci --legacy-peer-deps && npm test` | `Tests 39 passed (39)`, 9 files | Node ≥ 20.9 |
+| 2 | `cd web && npm ci --legacy-peer-deps && npm test` | `Tests 47 passed (47)`, 10 files | Node ≥ 20.9 |
 | 3 | `npm run typecheck && npm run lint` | both clean | |
 | 4 | `npm run verify` | `11/11 claims hold`, each with how it was checked | network (public RPCs only) |
 | 5 | `npm run build` (after `cp .env.example .env.local`) | a production build; the app runs read-only without keys | |
@@ -417,6 +417,7 @@ The judged submission doesn't change: it is the [`hackathon-submission`](https:/
 - **The relayer and app speak v2,** finding a token's pump.fun market on their own, while staying compatible with the locked v1 contract ([#36](https://github.com/BoyofMars/necropolis/pull/36)).
 - **A domain:** https://necropolis.wtf.
 - **For users:** a [guide](https://necropolis.wtf/guide), [what you own and how to check it](#your-keys-your-graves), [what the app knows about you](#what-necropolis-knows-about-you), and NEAR Intents cash-out quotes on token pages. These are app changes on `main`; the contract they run against is still the locked v1.
+- **A NEAR AI second opinion,** on whenever the site has a NEAR AI Cloud key. On a token page, an AI coroner (GLM-5.3 Flash) reads the same evidence as the death model inside an Intel TDX enclave with confidential NVIDIA GPUs, and signs its answer there. The app checks that the signature covers the exact request and reply, that the signing key is the one the enclave attested with a fresh nonce, and that Intel signed the attestation, up to a pinned Intel root certificate. Your browser can re-run every check except the certificate chain, and download the proof. Not checked in-app: Intel's patch status for the platform, certificate revocation and the GPU evidence. It is an opinion only: no burial or rising depends on it.
 
 Next: fix what the review found, run four coroners with three required, then lock v2 the way v1 is locked (the deploy script is in [#37](https://github.com/BoyofMars/necropolis/pull/37)).
 
