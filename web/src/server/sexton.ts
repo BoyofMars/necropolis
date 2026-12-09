@@ -63,26 +63,39 @@ export async function callContract<T>(method: string, args: Record<string, unkno
   }) as Promise<T>;
 }
 
-/** Same, but return the raw outcome so callers can read logs and the tx hash. */
-export async function callContractRaw(method: string, args: Record<string, unknown>, tgas = 300) {
-  const res = await sextonNear().callFunctionRaw({
-    contractId: CONTRACT_ID,
-    methodName: method,
-    args,
-    gas: BigInt(tgas) * TGAS,
-    deposit: 0n,
-  });
-  const r = res as unknown as {
-    transaction?: { hash?: string };
-    transaction_outcome?: { id?: string };
-    status?: { SuccessValue?: string; Failure?: unknown };
-    receipts_outcome?: { outcome: { logs: string[]; status: { Failure?: unknown } } }[];
-  };
-  const logs = (r.receipts_outcome ?? []).flatMap((o) => o.outcome.logs);
-  const value = r.status?.SuccessValue !== undefined ? decodeValue(r.status.SuccessValue) : undefined;
-  const failure = r.status?.Failure ?? (r.receipts_outcome ?? []).find((o) => o.outcome.status.Failure)?.outcome.status.Failure;
-  return { hash: r.transaction?.hash ?? r.transaction_outcome?.id ?? "", logs, value, failure };
+export interface RawOutcome {
+  hash: string;
+  logs: string[];
+  value: unknown;
+  failure: unknown;
 }
+export type ContractCall = (method: string, args: Record<string, unknown>, tgas?: number) => Promise<RawOutcome>;
+
+/** Call the contract as `account` and return the raw outcome, so callers can read logs and the tx hash. */
+export function callerFor(account: Account): ContractCall {
+  return async (method, args, tgas = 300) => {
+    const res = await account.callFunctionRaw({
+      contractId: CONTRACT_ID,
+      methodName: method,
+      args,
+      gas: BigInt(tgas) * TGAS,
+      deposit: 0n,
+    });
+    const r = res as unknown as {
+      transaction?: { hash?: string };
+      transaction_outcome?: { id?: string };
+      status?: { SuccessValue?: string; Failure?: unknown };
+      receipts_outcome?: { outcome: { logs: string[]; status: { Failure?: unknown } } }[];
+    };
+    const logs = (r.receipts_outcome ?? []).flatMap((o) => o.outcome.logs);
+    const value = r.status?.SuccessValue !== undefined ? decodeValue(r.status.SuccessValue) : undefined;
+    const failure = r.status?.Failure ?? (r.receipts_outcome ?? []).find((o) => o.outcome.status.Failure)?.outcome.status.Failure;
+    return { hash: r.transaction?.hash ?? r.transaction_outcome?.id ?? "", logs, value, failure };
+  };
+}
+
+/** Call the contract as the Sexton, returning the raw outcome. */
+export const callContractRaw: ContractCall = (method, args, tgas) => callerFor(sextonNear())(method, args, tgas);
 
 function decodeValue(b64: string): unknown {
   if (!b64) return null;
