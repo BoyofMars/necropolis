@@ -79,7 +79,7 @@ export default function Privacy() {
         ))}
       </div>
 
-      <Section id="browser" eyebrow="1 · In your browser" title="Five things, all on your device.">
+      <Section id="browser" eyebrow="1 · In your browser" title="Six things, all on your device.">
         <p>
           These live in your browser&rsquo;s local storage for this site. Clear the site&rsquo;s data and every one of them is gone. We have
           no copy.
@@ -96,6 +96,10 @@ export default function Privacy() {
               k: <Code>necropolis:burner:v1</Code>,
               v: "The throwaway wallet's secret key. It's made in your browser and signs there; it is never sent anywhere.",
               note: "Export it from Connect if you want to keep it. Clearing the site's data deletes it for good.",
+            },
+            {
+              k: <Code>necropolis:cashout</Code>,
+              v: "A cash-out you sent: the coin, the amounts, the deposit address and your transaction, so a refresh keeps tracking the swap. Removed when you press Done.",
             },
             { k: <Code>near-wallet-selector:selectedWalletId</Code>, v: "Which NEAR wallet you connected, if you connected one." },
           ]}
@@ -135,8 +139,13 @@ export default function Privacy() {
             { k: "You open a crypt", v: "A signature proving you hold the grave. We check it against NEAR, answer, and discard it. Nothing is cached." },
             { k: "You claim test bags", v: "Your devnet wallet address, so the faucet can send them. That's a public devnet transfer." },
             {
-              k: "You ask for a cash-out quote",
+              k: "You look at a cash-out quote",
               v: "The token and the amount. NEAR Intents 1Click gets them with placeholder addresses, never yours.",
+            },
+            {
+              k: "You cash out from your wallet",
+              v: "Your wallet address (to read your balance and to be the refund address), the address you want the USDC sent to, and the coin and amount. 1Click gets the addresses so it can pay and refund you. On Solana our server relays the transfer your wallet signed; on Base your wallet sends it.",
+              note: "Everything travels in request bodies, not URLs, and we store none of it. The deposit, the swap and the payout are public transactions, so anyone watching can pair your wallet with the recipient. This browser remembers the swap so a reload keeps tracking it.",
             },
             {
               k: "You ask for a second opinion",
@@ -177,6 +186,10 @@ export default function Privacy() {
             {
               k: "NEAR AI Cloud",
               v: "Sees a token's public market numbers when someone asks for a second opinion. It gets them from our server, not from your browser.",
+            },
+            {
+              k: "NEAR Intents 1Click",
+              v: "Sees tokens and amounts for every quote, and when you cash out, your refund address and the recipient you chose. It gets them from our server, not from your browser, and runs the swap under its own terms.",
             },
             { k: "Fonts", v: "Served by us (built in with next/font), so no request goes to Google." },
             {
@@ -225,6 +238,11 @@ export default function Privacy() {
           <li>
             A scan only accepts the wallet in a POST body (<A href={`${SRC}/src/app/api/scan/route.ts`}>the scan route</A>), and the scan
             page reads it from after the <Code>#</Code> (<A href={`${SRC}/src/lib/hashParams.ts`}>hashParams.ts</A>).
+          </li>
+          <li>
+            A cash-out quote is checked in your browser before your wallet signs (<A href={`${SRC}/src/core/oneclick.ts`}>oneclick.ts</A>), and
+            our server relays a Solana transfer only if it is one deposit to that quote&rsquo;s address (<Code>depositProblem</Code> in{" "}
+            <A href={`${SRC}/src/server/intents.ts`}>intents.ts</A>).
           </li>
         </ul>
         <p className="text-sm text-bone-4">
