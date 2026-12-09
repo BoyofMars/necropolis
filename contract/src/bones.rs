@@ -187,8 +187,12 @@ struct PendingBurn {
     burn: u128,
 }
 
-/// Where a holder's share goes by default: their own key on the risen chain.
+/// Where a holder's share goes by default: their own key on the risen chain,
+/// or, for a NEAR coin, the holder's own account.
 fn account_recipient(holder: &AccountId, chain: Chain) -> Option<String> {
+    if chain.is_near() {
+        return Some(holder.to_string());
+    }
     match auth::owner_kind(holder) {
         auth::OwnerKind::Ed25519(k) if chain.is_solana() => Some(solana::to_b58(&k)),
         auth::OwnerKind::Evm(a) if !chain.is_solana() => Some(evm::address_hex(&a)),
@@ -456,6 +460,10 @@ impl Contract {
     /// Like `authorize`, for an account rather than a grave: named accounts call
     /// directly; wallet (implicit) accounts sign `account_message` with a nonce.
     pub(crate) fn authorize_account(&mut self, holder: &AccountId, action: &str, fields: &[(&str, String)], auth: Option<OwnerAuth>) {
+        // the holder's own account calling, named or implicit
+        if env::predecessor_account_id() == *holder {
+            return;
+        }
         match auth::owner_kind(holder) {
             auth::OwnerKind::Named => {
                 require!(env::predecessor_account_id() == *holder, "only the holder can do this");
@@ -509,7 +517,11 @@ impl Contract {
         let e = self.events.get(event_id).cloned().unwrap_or_else(|| fail("event not found"));
         let ck = claim_key(event_id, &holder);
         require!(!env::storage_has_key(&ck), "already claimed");
-        require!(self.tithe_collected(&e.plot_id), "raise the risen graves first: that's when the tithe reaches the ossuary");
+        // a NEAR coin's tithe never leaves this contract, so it needn't wait for the raises
+        require!(
+            e.chain.is_near() || self.tithe_collected(&e.plot_id),
+            "raise the risen graves first: that's when the tithe reaches the ossuary"
+        );
         let share = self.bones_share(&e, &holder).unwrap_or_else(|r| fail(r));
         // A grave's account is run by whoever holds the grave NFT right now.
         let grave = accounts::grave_id_of(&holder, &env::current_account_id()).map(|id| self.grave_or_panic(id));

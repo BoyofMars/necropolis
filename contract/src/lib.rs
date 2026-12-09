@@ -14,6 +14,8 @@
 //! * **Raise** â€” once risen, the contract builds the payout transaction itself
 //!   and has the MPC network sign it: 80% back to the owner, 20% tithe to the
 //!   ossuary, which is shared by every other grave in the cemetery.
+//! * **NEAR coins** â€” a NEP-141 token is buried with `ft_transfer_call` and
+//!   paid out with `ft_transfer`, no MPC needed (see `near.rs`).
 
 use near_sdk::json_types::{U64, U128};
 use near_sdk::serde_json::{self, Value, json};
@@ -30,6 +32,7 @@ pub mod events;
 pub mod evm;
 pub mod foreign;
 pub mod market;
+pub mod near;
 pub mod nft;
 pub mod quorum;
 pub mod rite;
@@ -289,9 +292,12 @@ pub fn ossuary_path(chain: Chain) -> String {
     format!("ossuary/v1/{}", chain.key())
 }
 
-/// Canonical token / owner encodings: base58 for Solana, lowercase 0x for EVM.
+/// Canonical token / owner encodings: base58 for Solana, lowercase 0x for EVM,
+/// a valid account id for NEAR.
 pub fn canonical_address(chain: Chain, s: &str) -> Result<String, &'static str> {
-    if chain.is_solana() {
+    if chain.is_near() {
+        s.parse::<AccountId>().map(|a| a.to_string()).map_err(|_| "invalid NEAR account id")
+    } else if chain.is_solana() {
         let k = solana::b58(s)?;
         Ok(solana::to_b58(&k))
     } else {
@@ -319,12 +325,17 @@ pub fn address_from_derived_key(chain: Chain, key: &str) -> Result<String, &'sta
 
 /// Where a payout on `chain` goes by default: the owner's payout address if it
 /// is on the grave's own chain family, else the owner's own key on that chain
-/// (implicit owners), else nothing (the owner must choose a recipient).
+/// (implicit owners), else nothing (the owner must choose a recipient). On
+/// NEAR every owner already has an account: the owner id itself, which for a
+/// Solana or EVM wallet is the implicit account of its key.
 pub fn default_recipient(g: &Grave, chain: Chain) -> Option<String> {
-    if chain.is_solana() == g.chain.is_solana() {
+    if chain.same_family(g.chain) {
         if let Some(p) = &g.payout_to {
             return Some(p.clone());
         }
+    }
+    if chain.is_near() {
+        return Some(g.owner_id.to_string());
     }
     match auth::owner_kind(&g.owner_id) {
         auth::OwnerKind::Ed25519(k) if chain.is_solana() => Some(solana::to_b58(&k)),
@@ -490,6 +501,7 @@ impl Contract {
     /// Derive and store the ossuary address for a chain. Permissionless and
     /// idempotent: the address is a pure function of (contract, path).
     pub fn prepare_ossuary(&mut self, chain: Chain) -> Promise {
+        require!(!chain.is_near(), "NEAR coins need no ossuary address: this contract holds them");
         self.assert_chain(chain);
         let domain = self.domain_for(chain);
         let args = json!({
@@ -525,6 +537,7 @@ impl Contract {
     /// complete it.
     pub fn bury(&mut self, args: BuryArgs) -> PromiseOrValue<Option<u64>> {
         self.assert_coroner();
+        require!(!args.chain.is_near(), "NEAR coins are buried with ft_transfer_call (see appraise_near)");
         self.assert_chain(args.chain);
         let chain = args.chain;
         let token = canonical_address(chain, &args.token).unwrap_or_else(|e| fail(e));
@@ -542,6 +555,7 @@ impl Contract {
             DepositProof::Evm { log } => {
                 format!("{}:{}:{}", chain.key(), log.transaction_hash.to_ascii_lowercase(), log.log_index.0)
             }
+            DepositProof::Near { .. } => fail("deposit proof does not match the chain"),
         };
         require!(
             !self.deposits.contains_key(&deposit_key) && !self.pending_deposits.contains(&deposit_key),
@@ -587,6 +601,7 @@ impl Contract {
     /// coroner's `bury` of the same burial to complete the quorum.
     pub fn appraise(&mut self, chain: Chain, token: String, origin_owner: String, nonce: u32, appraisal: Appraisal) {
         self.assert_coroner();
+        require!(!chain.is_near(), "NEAR burials are appraised with appraise_near, which names the amount");
         self.assert_chain(chain);
         let token = canonical_address(chain, &token).unwrap_or_else(|e| fail(e));
         let origin = canonical_address(chain, &origin_owner).unwrap_or_else(|e| fail(e));
@@ -813,19 +828,58 @@ impl Contract {
 
     // ------------------------------------------------------------------ raise
 
-    /// Raise a grave whose plot has risen. Permissionless: payouts always go to
-    /// the grave's owner (or the payout address the owner set). Returns the MPC
-    /// signature request(s); the signed transaction can be broadcast by anyone.
-    pub fn raise_grave(&mut self, grave_id: u64, solana: Option<SolanaFee>, evm: Option<EvmGas>) -> Promise {
+    /// Raise a grave whose plot has risen. Without a `recipient` it is
+    /// permissionless and pays the grave's owner (or the payout address the
+    /// owner set). A `recipient` is a one-time destination for this raise only,
+    /// such as a NEAR Intents deposit address that swaps the coin on arrival;
+    /// it needs the owner's signature (`auth`), or a call from the owner's own
+    /// account. Returns the MPC signature request(s); the signed transaction
+    /// can be broadcast by anyone. A NEAR coin is paid by `ft_transfer` instead.
+    pub fn raise_grave(
+        &mut self,
+        grave_id: u64,
+        solana: Option<SolanaFee>,
+        evm: Option<EvmGas>,
+        recipient: Option<String>,
+        auth: Option<OwnerAuth>,
+    ) -> Promise {
         let g = self.grave_or_panic(grave_id);
         let plot = self.plots.get(&g.plot_id).cloned().unwrap_or_else(|| fail("plot not found"));
         require!(matches!(plot.state, PlotState::Risen { .. }), "this plot has not risen");
-        let ossuary =
-            self.ossuaries.get(&g.chain).cloned().unwrap_or_else(|| fail("ossuary not prepared for this chain"));
-        let recipient = default_recipient(&g, g.chain)
-            .unwrap_or_else(|| fail("the grave's owner must set a payout address on this chain"));
+        let recipient = match recipient {
+            Some(r) => {
+                let r = canonical_address(g.chain, &r).unwrap_or_else(|e| fail(e));
+                self.authorize(&g, "raise_grave", &[("recipient", r.clone())], auth);
+                r
+            }
+            None => default_recipient(&g, g.chain)
+                .unwrap_or_else(|| fail("the grave's owner must set a payout address on this chain")),
+        };
         let owner_amount = g.amount.0 - g.tithe.0;
         let key = format!("raise:{}", grave_id);
+        if g.chain.is_near() {
+            // One balance holds every grave of this coin: mark the raise before the transfer leaves.
+            require!(!g.raised, "this grave has already been raised");
+            self.graves.get_mut(grave_id as u32).unwrap().raised = true;
+            self.payouts.insert(
+                key.clone(),
+                SignedPayout {
+                    kind: "raise".into(),
+                    chain: g.chain,
+                    unsigned: vec![],
+                    signatures: vec![],
+                    requested_at: U64(now_secs()),
+                    signed_at: None,
+                    recipient: recipient.clone(),
+                    amounts: vec![U128(owner_amount), g.tithe],
+                    path: g.path.clone(),
+                },
+            );
+            events::emit("raise_requested", json!({ "grave_id": grave_id, "recipient": recipient }));
+            return self.near_payout(&g.token, &recipient, owner_amount, key);
+        }
+        let ossuary =
+            self.ossuaries.get(&g.chain).cloned().unwrap_or_else(|| fail("ossuary not prepared for this chain"));
         let (unsigned, payloads, domain) = if g.chain.is_solana() {
             let fee = solana.unwrap_or_else(|| fail("solana fee payer and blockhash required"));
             let msg = solana::raise_message(
@@ -907,7 +961,10 @@ impl Contract {
         require!(share > 0, "this grave's share rounds to zero");
         let claim_key = format!("{}:{}", grave_id, event_id);
         require!(!self.claims.contains_key(&claim_key), "already claimed");
-        require!(self.tithe_collected(&e.plot_id), "raise the risen graves first: that's when the tithe reaches the ossuary");
+        require!(
+            e.chain.is_near() || self.tithe_collected(&e.plot_id),
+            "raise the risen graves first: that's when the tithe reaches the ossuary"
+        );
         let recipient = match recipient {
             Some(r) => {
                 let r = canonical_address(e.chain, &r).unwrap_or_else(|x| fail(x));
@@ -950,13 +1007,7 @@ impl Contract {
                 PromiseResult::Successful(bytes) => sigs.push(String::from_utf8(bytes).unwrap_or_default()),
                 _ => {
                     // Signing failed or timed out. Release the claim so it can be retried.
-                    if let Some(rest) = key.strip_prefix("share:") {
-                        self.claims.remove(&rest.to_string());
-                    } else if let Some(rest) = key.strip_prefix("bones:") {
-                        bones::release_bones_claim(rest);
-                    } else if key.starts_with("upkeep:") {
-                        self.claims.remove(&key);
-                    }
+                    self.release_payout(&key);
                     events::emit("payout_signing_failed", json!({ "key": key }));
                     return false;
                 }
@@ -1357,11 +1408,69 @@ impl Contract {
     /// Whether a coroner's appraisal of `path` can still count: the burial
     /// isn't registered, and the appraisal is recent and from this coroner set.
     fn appraisal_waiting(&self, path: &str, coroner: &AccountId) -> bool {
-        let (q, now, epoch) = (self.quorum(), now_secs(), self.coroner_epoch());
+        let (now, epoch, window) = (now_secs(), self.coroner_epoch(), self.appraisal_window(path));
         !self.grave_by_path.contains_key(path)
             && !self.pending.contains_key(path)
             && raw_get::<AppraisalReport>(&appraisal_key(path, coroner))
-                .is_some_and(|r| r.epoch == epoch && now.saturating_sub(r.at.0) <= q.max_report_age_secs as u64)
+                .is_some_and(|r| r.epoch == epoch && now.saturating_sub(r.at.0) <= window)
+    }
+
+    /// How long an appraisal of `path` counts: the vitals window, or longer for
+    /// a NEAR burial, which waits for the holder to send after the appraisal.
+    fn appraisal_window(&self, path: &str) -> u64 {
+        if near::is_near_path(path) {
+            near::NEAR_APPRAISAL_SECS
+        } else {
+            self.quorum().max_report_age_secs as u64
+        }
+    }
+
+    /// Appraisals of `path` that would count now: current coroner set, inside
+    /// the window, and with a plot baseline when the burial opens a plot.
+    pub(crate) fn waiting_appraisals(&self, path: &str, opens_plot: bool) -> Vec<AppraisalReport> {
+        let (now, window) = (now_secs(), self.appraisal_window(path));
+        self.appraisal_reports(path)
+            .into_iter()
+            .filter(|r| now.saturating_sub(r.at.0) <= window)
+            .filter(|r| !opens_plot || r.appraisal.plot.is_some())
+            .collect()
+    }
+
+    /// Spend a quorum's appraisals of `path` and return them combined. Labels
+    /// come from `own` (the registering coroner's) or, for a NEAR burial,
+    /// from the earliest appraisal.
+    fn spend_appraisals(&mut self, path: &str, counted: Vec<AppraisalReport>, own: Option<&Appraisal>) -> Appraisal {
+        for r in &counted {
+            env::storage_remove(&appraisal_key(path, &r.coroner));
+            self.unindex_appraisal(&r.coroner, path);
+        }
+        let all: Vec<Appraisal> = counted.iter().map(|r| r.appraisal.clone()).collect();
+        let first = counted.iter().min_by(|a, b| (a.at.0, &a.coroner).cmp(&(b.at.0, &b.coroner))).map(|r| &r.appraisal);
+        let a = quorum::combine_appraisals(own.or(first).unwrap(), &all);
+        let coroners: Vec<&AccountId> = counted.iter().map(|r| &r.coroner).collect();
+        events::emit(
+            "appraisal_agreed",
+            json!({
+                "path": path,
+                "coroners": coroners,
+                "decimals": a.decimals,
+                "value_usd_e6": a.value_usd_e6,
+                "weight_usd_e6": a.weight_usd_e6,
+                "death_score": a.death_score,
+                "plot": a.plot,
+            }),
+        );
+        a
+    }
+
+    /// A NEAR burial has no registering coroner: if enough coroners appraised
+    /// it beforehand, spend their appraisals and return them combined.
+    pub(crate) fn agree_waiting_appraisals(&mut self, path: &str, opens_plot: bool) -> Option<Appraisal> {
+        let counted = self.waiting_appraisals(path, opens_plot);
+        if counted.is_empty() || counted.len() < self.quorum().min_coroners as usize {
+            return None;
+        }
+        Some(self.spend_appraisals(path, counted, None))
     }
 
     /// Add `path` to the burials `coroner` has appraisals waiting for. At the
@@ -1414,13 +1523,7 @@ impl Contract {
     pub(crate) fn agree_appraisal(&mut self, path: &str, own: Appraisal, opens_plot: bool) -> Option<Appraisal> {
         self.record_appraisal(path, own.clone());
         let q = self.quorum();
-        let now = now_secs();
-        let counted: Vec<AppraisalReport> = self
-            .appraisal_reports(path)
-            .into_iter()
-            .filter(|r| now.saturating_sub(r.at.0) <= q.max_report_age_secs as u64)
-            .filter(|r| !opens_plot || r.appraisal.plot.is_some())
-            .collect();
+        let counted = self.waiting_appraisals(path, opens_plot);
         if counted.len() < q.min_coroners as usize {
             events::emit(
                 "awaiting_appraisals",
@@ -1428,26 +1531,7 @@ impl Contract {
             );
             return None;
         }
-        for r in &counted {
-            env::storage_remove(&appraisal_key(path, &r.coroner));
-            self.unindex_appraisal(&r.coroner, path);
-        }
-        let all: Vec<Appraisal> = counted.iter().map(|r| r.appraisal.clone()).collect();
-        let a = quorum::combine_appraisals(&own, &all);
-        let coroners: Vec<&AccountId> = counted.iter().map(|r| &r.coroner).collect();
-        events::emit(
-            "appraisal_agreed",
-            json!({
-                "path": path,
-                "coroners": coroners,
-                "decimals": a.decimals,
-                "value_usd_e6": a.value_usd_e6,
-                "weight_usd_e6": a.weight_usd_e6,
-                "death_score": a.death_score,
-                "plot": a.plot,
-            }),
-        );
-        Some(a)
+        Some(self.spend_appraisals(path, counted, Some(&own)))
     }
 
     pub(crate) fn assert_coroner(&self) {
@@ -1455,10 +1539,11 @@ impl Contract {
     }
 
     fn assert_chain(&self, chain: Chain) {
-        let ok = match self.config.network {
-            Network::Testnet => chain.is_testnet(),
-            Network::Mainnet => !chain.is_testnet(),
-        };
+        let ok = chain.is_near()
+            || match self.config.network {
+                Network::Testnet => chain.is_testnet(),
+                Network::Mainnet => !chain.is_testnet(),
+            };
         require!(ok, "this chain is not supported on this network");
     }
 
@@ -1571,6 +1656,7 @@ impl Contract {
                     None,
                 )
             }
+            DepositProof::Near { .. } => return Err("deposit proof does not match the chain"),
         };
         let expected = foreign::expected_payload_hash(&req, &values);
         if let Some(d) = decimals {
@@ -1633,10 +1719,16 @@ impl Contract {
             0
         };
         let id = self.graves.len() as u64;
-        let owner_id = auth::implicit_owner(&a.origin_owner, chain.is_solana()).unwrap_or_else(|e| fail(e));
+        // a NEAR coin's sender is already a NEAR account; a wallet's key becomes one
+        let owner_id = if chain.is_near() {
+            a.origin_owner.parse().unwrap_or_else(|_| fail("invalid NEAR account id"))
+        } else {
+            auth::implicit_owner(&a.origin_owner, chain.is_solana()).unwrap_or_else(|e| fail(e))
+        };
         let (deposit_tx, deposit_log_index) = match &a.deposit {
             DepositProof::Solana { tx_signature, .. } => (tx_signature.clone(), None),
             DepositProof::Evm { log } => (log.transaction_hash.to_ascii_lowercase(), Some(log.log_index)),
+            DepositProof::Near { block_height } => (format!("near block {}", block_height.0), None),
         };
         let token_account = match &a.deposit {
             DepositProof::Solana { token_account, .. } => Some(token_account.clone()),
@@ -1815,6 +1907,25 @@ impl Contract {
         solana: Option<SolanaFee>,
         evm: Option<EvmGas>,
     ) -> Promise {
+        let kind = if key.starts_with("upkeep") { "upkeep" } else { "share" };
+        if e.chain.is_near() {
+            // the claim is already recorded; this contract holds the coin
+            self.payouts.insert(
+                key.clone(),
+                SignedPayout {
+                    kind: kind.into(),
+                    chain: e.chain,
+                    unsigned: vec![],
+                    signatures: vec![],
+                    requested_at: U64(now_secs()),
+                    signed_at: None,
+                    recipient: recipient.clone(),
+                    amounts: vec![U128(amount)],
+                    path: ossuary_path(e.chain),
+                },
+            );
+            return self.near_payout(&e.token, &recipient, amount, key);
+        }
         let ossuary = self.ossuaries.get(&e.chain).cloned().unwrap_or_else(|| fail("ossuary not prepared"));
         let path = ossuary_path(e.chain);
         let (unsigned, payloads, domain) = if e.chain.is_solana() {
@@ -1862,7 +1973,7 @@ impl Contract {
         self.payouts.insert(
             key.clone(),
             SignedPayout {
-                kind: if key.starts_with("upkeep") { "upkeep".into() } else { "share".into() },
+                kind: kind.into(),
                 chain: e.chain,
                 unsigned,
                 signatures: vec![],
@@ -1901,6 +2012,11 @@ impl Contract {
     /// Owner authorisation: named NEAR owners call directly; implicit owners
     /// (Solana / EVM keys) sign the canonical action message with their wallet.
     pub(crate) fn authorize(&mut self, g: &Grave, action: &str, fields: &[(&str, String)], auth: Option<OwnerAuth>) {
+        // An owner signing a NEAR transaction from its own account needs no
+        // message signature, named or implicit: holding the key is the proof.
+        if env::predecessor_account_id() == g.owner_id {
+            return;
+        }
         match auth::owner_kind(&g.owner_id) {
             auth::OwnerKind::Named => {
                 require!(env::predecessor_account_id() == g.owner_id, "only the grave's owner can do this");
@@ -1935,3 +2051,5 @@ impl Contract {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod near_tests;

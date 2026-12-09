@@ -5,9 +5,11 @@
 //! Unit tests (`contract/src/tests.rs`) cover the logic. These cover what unit
 //! tests can't: the `bury` → `derived_public_key` → `verify_foreign_transaction`
 //! → mint promise chain, the keyless grave sub-accounts it creates, the rite
-//! across transactions, and payouts signed through the MPC `sign` call.
+//! across transactions, and payouts signed through the MPC `sign` call. A NEAR
+//! coin (`mock-ft`, a plain NEP-141) is buried inside its own `ft_transfer_call`
+//! and paid out by `ft_transfer`, with no MPC at all.
 //!
-//! Build the two wasm files first (see `integration/README.md`), then:
+//! Build the three wasm files first (see `integration/README.md`), then:
 //!     cd integration && cargo test -- --test-threads=1
 
 use anyhow::{Result, anyhow};
@@ -242,7 +244,10 @@ fn alive(t: u64) -> Value {
 
 /// Four healthy readings over 400 s: the testnet rite (360 s window, 3 readings, gaps ≤ 180 s).
 async fn raise_the_dead(c: &Cemetery, mint: &[u8; 32]) -> Result<Vec<String>> {
-    let plot = format!("sol-devnet:{}", b58(mint));
+    rise_plot(c, &format!("sol-devnet:{}", b58(mint))).await
+}
+
+async fn rise_plot(c: &Cemetery, plot: &str) -> Result<Vec<String>> {
     let now = c.worker.view_block().await?.timestamp() / 1_000_000_000;
     let start = now - 1_000;
     let mut kinds = vec![];
@@ -417,5 +422,111 @@ async fn a_sale_in_the_middle_of_a_payout_pays_the_buyer() -> Result<()> {
         .filter_map(|h| h["kind"].as_str().map(String::from))
         .collect();
     assert_eq!(kinds, ["buried", "bones_minted", "transferred", "earned", "bones_exhumed"]);
+    Ok(())
+}
+
+// ---------------------------------------------------------------- NEAR coins
+
+/// A NEP-141 coin on this NEAR network, all of it held by `holder`. The
+/// cemetery registers with it once, as any NEP-141 receiver must.
+async fn near_coin(c: &Cemetery, holder: &Account, supply: u128) -> Result<Contract> {
+    let ft = sub(&c.root, "deadcoin", 10).await?.deploy(&wasm("MOCK_FT_WASM", "mock-ft/target/near/mock_ft.wasm")?).await?.into_result()?;
+    ok(ft.call("new").args_json(json!({ "owner_id": holder.id(), "total_supply": supply.to_string() })).transact().await?)?;
+    ok(c
+        .anyone
+        .call(ft.id(), "storage_deposit")
+        .args_json(json!({ "account_id": c.necropolis.id(), "registration_only": true }))
+        .deposit(NearToken::from_millinear(13))
+        .transact()
+        .await?)?;
+    Ok(ft)
+}
+
+async fn ft_balance(ft: &Contract, who: &AccountId) -> Result<u128> {
+    Ok(ft.view("ft_balance_of").args_json(json!({ "account_id": who })).await?.json::<String>()?.parse()?)
+}
+
+/// The coroner appraises a NEAR burial before the holder sends it.
+async fn appraise_near(c: &Cemetery, ft: &Contract, holder: &Account, nonce: u32, amount: u128, weight_e6: u64, opens_plot: bool) -> Result<()> {
+    let plot = opens_plot.then(|| json!({ "baseline_mcap_usd": "40000", "peak_daily_volume_usd": "900000", "weight_cap_usd_e6": "1000000000" }));
+    ok(c
+        .coroner
+        .call(c.necropolis.id(), "appraise_near")
+        .args_json(json!({
+            "token": ft.id(), "sender": holder.id(), "nonce": nonce, "amount": amount.to_string(),
+            "appraisal": {
+                "symbol": "DEAD", "name": "Dead Coin", "decimals": 18, "image": null,
+                "value_usd_e6": weight_e6.to_string(), "weight_usd_e6": weight_e6.to_string(),
+                "death_score": 91, "model_version": "dm-1.0", "plot": plot,
+            },
+        }))
+        .max_gas()
+        .transact()
+        .await?)?;
+    Ok(())
+}
+
+/// The holder sends the coin to the cemetery. Returns how much the cemetery kept.
+async fn send_near(c: &Cemetery, ft: &Contract, holder: &Account, nonce: u32, amount: u128) -> Result<u128> {
+    let r = ok(holder
+        .call(ft.id(), "ft_transfer_call")
+        .args_json(json!({ "receiver_id": c.necropolis.id(), "amount": amount.to_string(), "memo": null, "msg": json!({ "nonce": nonce }).to_string() }))
+        .deposit(NearToken::from_yoctonear(1))
+        .max_gas()
+        .transact()
+        .await?)?;
+    Ok(r.json::<String>()?.parse()?)
+}
+
+#[tokio::test]
+async fn a_near_coin_is_buried_and_raised_without_the_mpc_network() -> Result<()> {
+    let c = cemetery().await?;
+    // A Solana grave rests in plot Y and will share in the NEAR coin's rising.
+    let b = sha256(b"holder B");
+    let y = sha256(MINT_Y.as_bytes());
+    let g0 = bury(&c, Burial { origin: b, mint: y, nonce: 1, amount: 5_000_000, weight_e6: 30_000_000, opens_plot: true, chain: Chain::Honest, tag: "b" }).await?;
+    assert_eq!(g0, Some(0));
+
+    let holder = sub(&c.root, "holder", 10).await?;
+    let ft = near_coin(&c, &holder, 1_000_000).await?;
+
+    // Sent before any appraisal: the cemetery keeps nothing and NEP-141 refunds it in the same transaction.
+    assert_eq!(send_near(&c, &ft, &holder, 1, 1_000).await?, 0);
+    assert_eq!(ft_balance(&ft, holder.id()).await?, 1_000_000);
+
+    // Appraised first, then sent: the grave is minted inside the transfer.
+    appraise_near(&c, &ft, &holder, 1, 1_000, 5_000_000, true).await?;
+    assert_eq!(send_near(&c, &ft, &holder, 1, 1_000).await?, 1_000);
+    appraise_near(&c, &ft, &holder, 2, 5_000, 5_000_000, false).await?;
+    assert_eq!(send_near(&c, &ft, &holder, 2, 5_000).await?, 5_000);
+    assert_eq!(ft_balance(&ft, c.necropolis.id()).await?, 6_000, "the cemetery holds the coin itself");
+    let grave = view(&c, "get_grave", json!({ "grave_id": 1 })).await?;
+    assert_eq!(grave["chain"], "near");
+    assert_eq!(grave["owner_id"], holder.id().to_string(), "owned by the account that sent it");
+    assert_eq!(grave["grave_address"], c.necropolis.id().to_string());
+    assert_eq!(c.mpc.view("stats").await?.json::<(u32, u32)>()?.0, 1, "only the Solana burial asked the MPC network");
+
+    // The NEAR coin rises.
+    let plot = format!("near:{}", ft.id());
+    assert_eq!(rise_plot(&c, &plot).await?, ["STIRRING", "STIRRING", "STIRRING", "RISEN"]);
+
+    // Raise grave 1 to its owner: a plain ft_transfer of 80%.
+    assert!(ok(c.anyone.call(c.necropolis.id(), "raise_grave").args_json(json!({ "grave_id": 1 })).max_gas().transact().await?)?.json::<bool>()?);
+    assert_eq!(ft_balance(&ft, holder.id()).await?, 1_000_000 - 6_000 + 800);
+
+    // Raise grave 2 into a one-time recipient the owner picks, an account the coin has never seen.
+    let swap: AccountId = format!("swap-deposit.{}", c.root.id()).parse()?;
+    assert!(c.anyone.call(c.necropolis.id(), "raise_grave").args_json(json!({ "grave_id": 2, "recipient": swap })).max_gas().transact().await?.is_failure(), "only the owner picks a recipient");
+    assert!(ok(holder.call(c.necropolis.id(), "raise_grave").args_json(json!({ "grave_id": 2, "recipient": swap })).max_gas().transact().await?)?.json::<bool>()?);
+    assert_eq!(ft_balance(&ft, &swap).await?, 4_000, "registered with the coin and paid");
+    assert!(c.anyone.call(c.necropolis.id(), "raise_grave").args_json(json!({ "grave_id": 2 })).max_gas().transact().await?.is_failure(), "a NEAR grave pays out once");
+
+    // The Solana grave held every BONES left at the rising, so it takes the pool, in the NEAR coin,
+    // at its owner's own NEAR account: the implicit account of the Solana key.
+    assert!(ok(claim_bones(&c, 0, &grave_account(&c, 0)).await?)?.json::<bool>()?);
+    let owner_near: AccountId = hex::encode(b).parse()?;
+    assert_eq!(ft_balance(&ft, &owner_near).await?, 1_080, "the 1,200 tithe less a tenth for upkeep");
+    assert_eq!(ft_balance(&ft, c.necropolis.id()).await?, 120, "only the upkeep is left");
+    assert_eq!(c.mpc.view("stats").await?.json::<(u32, u32)>()?.1, 0, "no payout needed an MPC signature");
     Ok(())
 }
