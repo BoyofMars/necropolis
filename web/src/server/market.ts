@@ -14,6 +14,7 @@
  * `core/venues.ts`, and waits for a quorum of coroners before it asks.
  */
 import { Connection, PublicKey } from "@solana/web3.js";
+import { marketAnchor } from "@/core/foreignTx";
 import { isV2Contract, registry, type ContractChain, type PlotJson } from "@/core/near";
 import { testPool } from "@/core/testnet";
 import {
@@ -106,12 +107,11 @@ export async function plotMarket(plot: Pick<PlotJson, "id" | "chain" | "token" |
   return knownPool(plot.chain, plot.symbol) ?? ((await isV2Contract()) ? await currentMarket(plot.chain, plot.token, null) : null);
 }
 
-/** Any finalized, successful transaction that touched the market: the MPC request's anchor. */
+/** The MPC request's anchor: a transaction finalized in the last minute, the market's own if it has one. */
 async function anchorTx(chain: ContractChain, market: string): Promise<string> {
-  const sigs = await conn(chain).getSignaturesForAddress(new PublicKey(market), { limit: 20 }, "finalized");
-  const ok = sigs.find((s) => !s.err);
-  if (!ok) throw new Error("no finalized transaction touches this market yet");
-  return ok.signature;
+  const c = conn(chain);
+  const recent = (address: string) => c.getSignaturesForAddress(new PublicKey(address), { limit: 20 }, "finalized");
+  return marketAnchor(await c.getSlot("finalized"), market, recent);
 }
 
 export interface MarketObservation {
