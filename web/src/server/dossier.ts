@@ -76,7 +76,9 @@ async function mainnetDossier(ref: TokenRef, opts: DossierOptions): Promise<Toke
   }
   let safety: TokenDossier["safety"];
   if (opts.safety) {
-    safety = ref.chain === "sol" ? await solanaSafety(ref.address, jup) : await baseSafety(ref.address);
+    if (ref.chain === "sol") safety = await solanaSafety(ref.address, jup);
+    else if (ref.chain === "base") safety = await baseSafety(ref.address);
+    else gaps.push("Holder and authority checks cover Solana and Base coins only.");
   }
   return { profile, vitals, history, historySource, safety, fetchedAt: Date.now(), gaps };
 }

@@ -11,6 +11,9 @@
  *    grave from the origin chain (finalized on Solana, `safe` on Base), checks
  *    the token is eligible, appraises it, and calls `appraise`. The next
  *    `bury` of that burial counts it.
+ *  - A NEAR-coin burial waiting for appraisals: the coin hasn't moved yet, so
+ *    it checks the sender holds the exact amount the path names, appraises it
+ *    and calls `appraise_near`. The holder's `ft_transfer_call` counts it.
  *  - A plot waiting for vital signs: it reads the plot from NEAR, picks the
  *    plot's market the way every coroner does (`plotMarket`), reads that
  *    market's accounts from Solana itself and calls `observe_market`, or
@@ -30,6 +33,7 @@ import { base, baseSepolia } from "viem/chains";
 import { appraise, eligibility, type AppraisalJson } from "@/core/appraisal";
 import { CHAINS, type ChainId } from "@/core/chains";
 import {
+  appraisalWindowSecs,
   parseAppraisalKey,
   parseGravePath,
   parseReportKey,
@@ -44,6 +48,7 @@ import { seanceObservation } from "@/core/testnet";
 import { graveAddress } from "./burial";
 import { getDossier } from "./dossier";
 import { observeMarket, plotMarket } from "./market";
+import { appraiseNearBurial } from "./nearBurial";
 import { solanaRpcUrl } from "./providers";
 import { parseEvents, type ContractCall } from "./sexton";
 
@@ -146,13 +151,30 @@ export async function coronerTick(o: CoronerOptions): Promise<CoronerAction[]> {
     try {
       const waiting = await nearView<{ coroner: string; at: string }[]>("get_appraisals", { path });
       const now = Math.floor(Date.now() / 1000);
-      if (!shouldAppraise(waiting.map((w) => ({ coroner: w.coroner, at: Number(w.at) })), o.me, q, now)) continue;
+      if (!shouldAppraise(waiting.map((w) => ({ coroner: w.coroner, at: Number(w.at) })), o.me, q, now, appraisalWindowSecs(path, q))) continue;
       const g = parseGravePath(path);
       if (!g) {
         act("skipped: not a grave path");
         continue;
       }
       if ((await registry.graveIdForPath(path)) != null) continue;
+      if (g.chain === "near") {
+        // A NEAR coin is appraised before it moves: the sender must hold it now.
+        const near = await appraiseNearBurial(g.token, g.owner, BigInt(g.amount!));
+        if (!near.ok) {
+          act(`skipped: ${near.reason}`);
+          continue;
+        }
+        log(`appraising ${path}: ${near.summary}`);
+        if (o.dryRun) {
+          act(`dry run: would appraise (${near.summary})`);
+          continue;
+        }
+        const res = await o.call("appraise_near", { token: g.token, sender: g.owner, nonce: g.nonce, amount: g.amount, appraisal: near.json }, 30);
+        if (res.failure) act(`refused: ${panicOf(res.failure)}`, res.hash);
+        else act(parseEvents(res.logs).some((e) => e.event === "appraisal_reported") ? "appraisal recorded" : "sent", res.hash);
+        continue;
+      }
       const mine = await appraiseBurial(path, g);
       if ("skip" in mine) {
         act(`skipped: ${mine.skip}`);

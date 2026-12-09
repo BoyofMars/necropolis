@@ -97,7 +97,7 @@ export function Autopsy({ chain, address }: { chain: string; address: string }) 
       {simulated && (
         <div className="mb-6">
           <Notice tone="warn">
-            Testnet test bag. Its market history is simulated (devnet tokens have no DEX market). Burials, NEAR verification and payouts
+            Testnet test bag. Its market history is simulated (test tokens have no DEX market). Burials, NEAR verification and payouts
             are real.
           </Notice>
         </div>
@@ -141,7 +141,7 @@ export function Autopsy({ chain, address }: { chain: string; address: string }) 
             Death certificate
           </a>
           {el.ok && buryHere ? (
-            <ButtonLink href={`/bury?chain=${p.ref.chain}&token=${p.ref.address}`}>Bury ${p.symbol}</ButtonLink>
+            <ButtonLink href={ch.family === "near" ? `/bury/near?token=${p.ref.address}` : `/bury?chain=${p.ref.chain}&token=${p.ref.address}`}>Bury ${p.symbol}</ButtonLink>
           ) : el.ok ? (
             <ButtonLink href="/bury" variant="ghost">
               Mainnet burials open after audit · try a test bag

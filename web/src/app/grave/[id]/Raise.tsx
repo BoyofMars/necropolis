@@ -115,10 +115,12 @@ export function Raise({ g, symbol, mine, onDone }: { g: GraveJson; symbol: strin
         </>
       )}
       {err && <p className="mt-3 text-sm text-danger">{err}</p>}
-      <p className="mt-3 text-xs text-bone-4">
-        Anyone can raise a risen grave. Unless the owner signs for another address, the payout goes to{" "}
-        {paidTo ? <Mono>{shortAddress(paidTo, 6, 6)}</Mono> : "the payout address the owner sets on this chain"}.
-      </p>
+      {!g.raised && !res && (
+        <p className="mt-3 text-xs text-bone-4">
+          Anyone can raise a risen grave. Unless the owner signs for another address, the payout goes to{" "}
+          {paidTo ? <Mono>{shortAddress(paidTo, 6, 6)}</Mono> : "the payout address the owner sets on this chain"}.
+        </p>
+      )}
       {track && (
         <section className="mt-6 border-t border-line pt-5" aria-label="NEAR Intents swap">
           <h3 className="text-base font-semibold text-bone">Swapping with NEAR Intents</h3>

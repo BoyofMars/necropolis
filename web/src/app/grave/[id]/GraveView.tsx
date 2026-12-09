@@ -285,7 +285,7 @@ export function GraveView({ id }: { id: number }) {
                       ["MPC attestation", <span key="4" className="break-all font-mono text-xs text-bone-2">sha256 payload {g.proof_hash}</span>],
                       ["Signer network", <a key="5" className="font-mono text-ember hover:underline" href={nearAccountUrl(MPC_SIGNER)} target="_blank" rel="noreferrer">{MPC_SIGNER} ↗</a>],
                     ]),
-                ["Owner", <span key="6" className="break-all font-mono text-xs text-bone-2">{g.owner_id} <span className="text-bone-4">(= {shortAddress(g.origin_owner, 6, 6)} on {ch.name})</span></span>],
+                ["Owner", <span key="6" className="break-all font-mono text-xs text-bone-2">{g.owner_id}{g.owner_id !== g.origin_owner && <span className="text-bone-4"> (= {shortAddress(g.origin_owner, 6, 6)} on {ch.name})</span>}</span>],
                 ["NEAR record", <a key="7" className="font-mono text-ember hover:underline" href={nearAccountUrl(CONTRACT_ID)} target="_blank" rel="noreferrer">{CONTRACT_ID} · get_grave({g.id}) ↗</a>],
               ].map(([k, v]) => (
                 <div key={k as string} className="grid gap-1 sm:grid-cols-[170px_1fr]">
@@ -294,7 +294,7 @@ export function GraveView({ id }: { id: number }) {
                 </div>
               ))}
             </dl>
-            <Link href="/proof" className="mt-4 inline-block text-sm text-ember hover:underline">Re-derive this address yourself →</Link>
+            <Link href="/proof" className="mt-4 inline-block text-sm text-ember hover:underline">{nearCoin ? "Check this grave yourself →" : "Re-derive this address yourself →"}</Link>
           </Panel>
         </div>
       </div>

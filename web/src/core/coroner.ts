@@ -9,7 +9,10 @@
  */
 import type { ContractChain, QuorumJson } from "./near";
 
-const CHAINS: readonly ContractChain[] = ["sol", "base", "sol-devnet", "base-sepolia"];
+const CHAINS: readonly ContractChain[] = ["sol", "base", "sol-devnet", "base-sepolia", "near"];
+
+/** How long a NEAR-coin appraisal counts (`near::NEAR_APPRAISAL_SECS`): the holder sends after the coroners appraise. */
+export const NEAR_APPRAISAL_SECS = 600;
 
 /**
  * The coroners a runner signs for, from its config: every `--account <id>`
@@ -33,15 +36,29 @@ export interface GraveParts {
   token: string;
   owner: string;
   nonce: number;
+  /** NEAR coins only: the exact amount the appraisal binds, in base units */
+  amount?: string;
 }
 
-/** A grave path, `bag/v1/{chain}/{token}/{owner}/{nonce}` (the contract's `grave_path`). */
+/**
+ * A grave path: `bag/v1/{chain}/{token}/{owner}/{nonce}` (the contract's
+ * `grave_path`), or for a NEAR coin `bag/v1/near/{token}/{sender}/{nonce}/{amount}`
+ * (`near::near_grave_path`), which names the amount so an appraisal of one
+ * amount can't be spent on a smaller deposit.
+ */
 export function parseGravePath(path: string): GraveParts | null {
-  const m = path.match(/^bag\/v1\/([a-z-]+)\/([^/#]+)\/([^/#]+)\/(0|[1-9]\d{0,9})$/);
+  const m = path.match(/^bag\/v1\/([a-z-]+)\/([^/#]+)\/([^/#]+)\/(0|[1-9]\d{0,9})(?:\/([1-9]\d{0,38}))?$/);
   if (!m || !CHAINS.includes(m[1] as ContractChain)) return null;
   const nonce = Number(m[4]);
   if (nonce > 0xffff_ffff) return null;
-  return { chain: m[1] as ContractChain, token: m[2], owner: m[3], nonce };
+  const near = m[1] === "near";
+  if (near !== (m[5] !== undefined)) return null;
+  return { chain: m[1] as ContractChain, token: m[2], owner: m[3], nonce, ...(near ? { amount: m[5] } : {}) };
+}
+
+/** How long an appraisal of this grave path counts (`appraisal_window` in the contract). */
+export function appraisalWindowSecs(path: string, q: QuorumJson): number {
+  return path.startsWith("bag/v1/near/") ? NEAR_APPRAISAL_SECS : q.max_report_age_secs;
 }
 
 /** `apr:{path}#{coroner}`: a coroner's appraisal of a burial, waiting for the quorum. */
@@ -82,10 +99,11 @@ export interface WaitingAppraisal {
  * Whether `me` should appraise a burial now: another coroner's appraisal of it
  * is waiting and still fresh, and `me` hasn't a fresh one waiting already.
  * The next `bury` of the burial counts every appraisal younger than
- * `max_report_age_secs`.
+ * `max_report_age_secs` (`NEAR_APPRAISAL_SECS` for a NEAR coin: pass
+ * `appraisalWindowSecs(path, q)` as `windowSecs`).
  */
-export function shouldAppraise(waiting: WaitingAppraisal[], me: string, q: QuorumJson, now: number): boolean {
-  const fresh = (w: WaitingAppraisal) => now - w.at <= q.max_report_age_secs - FRESHNESS_MARGIN_SECS;
+export function shouldAppraise(waiting: WaitingAppraisal[], me: string, q: QuorumJson, now: number, windowSecs = q.max_report_age_secs): boolean {
+  const fresh = (w: WaitingAppraisal) => now - w.at <= windowSecs - FRESHNESS_MARGIN_SECS;
   const mine = waiting.find((w) => w.coroner === me);
   if (mine && fresh(mine)) return false;
   return waiting.some((w) => w.coroner !== me && fresh(w));

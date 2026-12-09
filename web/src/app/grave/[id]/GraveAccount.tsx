@@ -144,7 +144,12 @@ export function GraveAccount({
                     </span>
                     {amount && <span className="text-bone-2"> · {amount}</span>}
                     {h.account && <span className="text-bone-3"> · {h.kind === "transferred" ? "to " : ""}{short(h.account)}</span>}
-                    {h.note && <div className="break-words text-xs text-bone-4">{h.note}</div>}
+                    {h.note && (
+                      <div className="break-words text-xs text-bone-4">
+                        {/* the contract writes the tithe in base units: "tithe 20000000000000000000000 stays in the ossuary" */}
+                        {dec !== null ? h.note.replace(/\btithe (\d{4,})\b/, (_, n: string) => `tithe ${compact(Number(n) / 10 ** dec)} $${h.symbol}`) : h.note}
+                      </div>
+                    )}
                   </div>
                 </li>
               );
