@@ -141,6 +141,11 @@ export default function Privacy() {
               v: "The token's public market numbers and our model's verdict go to NEAR AI Cloud, which answers from inside a hardware enclave. Only when you press Ask.",
               note: "Nothing about you is sent. The answer is cached in memory and at our CDN for hours, so the next visitor sees the same one.",
             },
+            {
+              k: "A page shows a token logo",
+              v: "The logo's address, taken from the token's public metadata. Our server fetches the image and passes it to your browser.",
+              note: "Nothing about you goes to the logo's host. Each logo is cached at our CDN for up to a week, so most views never reach the host.",
+            },
           ]}
         />
       </Section>
@@ -159,8 +164,13 @@ export default function Privacy() {
             },
             {
               k: "Token logos",
-              v: "Load straight from wherever each token's metadata points: DexScreener's image CDN, IPFS gateways and others. Those hosts see your IP address and our domain.",
-              note: "Our Referrer-Policy keeps the rest of the URL, including any wallet address in it, from them.",
+              v: "Come from wherever each token's metadata points: DexScreener's image CDN, IPFS gateways and others. Our server fetches them and serves them to you from our domain, so those hosts see our server, not your IP address.",
+              note: (
+                <>
+                  The rules are in <A href={`${SRC}/src/server/logo.ts`}>logo.ts</A>: https only, images only, 2 MB at most, never a private
+                  address.
+                </>
+              ),
             },
             {
               k: "NEAR AI Cloud",
@@ -205,6 +215,10 @@ export default function Privacy() {
           </li>
           <li>
             Security headers, including the Referrer-Policy, are in <A href={`${SRC}/next.config.ts`}>next.config.ts</A>.
+          </li>
+          <li>
+            Every token logo goes through <Code>/api/logo</Code>: <Code>TokenGlyph</Code> in{" "}
+            <A href={`${SRC}/src/components/ui.tsx`}>ui.tsx</A> sends it there, and <A href={`${SRC}/src/server/logo.ts`}>logo.ts</A> fetches it.
           </li>
         </ul>
         <p className="text-sm text-bone-4">

@@ -20,7 +20,7 @@ Built at **NEAR HACKATHON** (November 2026) for **Memecoins With Mechanics**, **
 | **Token** | **$BONES**, NEP-141 on `necropolis.testnet` (`ft_metadata`, `ft_balance_of`, `ft_transfer`, `ft_transfer_call`). Rules: `get_bones_rules`, log: `get_bones_log` |
 | **NFT** | Graves, NEP-171/177 on `necropolis.testnet`. Grave *N* controls `gN.necropolis.testnet`, a NEAR account with no access keys |
 | **Judge desk** | [`/verify`](https://necropolis.wtf/verify) or `cd web && npm run verify`: every live claim in this README, re-checked from public RPCs (**11/11 hold**) |
-| **Tests** | 58 contract (`cargo test --lib`) · 3 sandbox ([`integration/`](integration): the compiled contract runs the full ritual through real cross-contract promises) · 47 unit in 10 files (`npm test`) · 9 Playwright smoke (desktop + mobile) · typecheck and lint clean · [CI](.github/workflows/ci.yml) on every push |
+| **Tests** | 58 contract (`cargo test --lib`) · 3 sandbox ([`integration/`](integration): the compiled contract runs the full ritual through real cross-contract promises) · 66 unit in 11 files (`npm test`) · 9 Playwright smoke (desktop + mobile) · typecheck and lint clean · [CI](.github/workflows/ci.yml) on every push |
 | **For AI reviewers** | [Five-minute evaluation](#for-ai-reviewers) below, and [`AGENTS.md`](AGENTS.md) |
 | **Since the hackathon** | A v2 contract on the [`v2`](https://github.com/BoyofMars/necropolis/tree/v2) branch: NEAR MPC reads pump.fun, PumpSwap and Raydium AMM v4 markets, and four coroners report as a quorum, three required. Running on NEAR testnet as `necropolis-v2.testnet` with all twelve findings of a 9 December review fixed. It isn't locked yet, its MPC market reads timed out in the live test, and the app still runs v1. The judged build is the [`hackathon-submission`](https://github.com/BoyofMars/necropolis/tree/hackathon-submission) tag and the locked contract above. [Details](#since-the-hackathon) |
 
@@ -57,7 +57,7 @@ Claude Code and Codex screen this project first. Everything below runs from a fr
 | # | Run | Expect | Needs |
 |---|---|---|---|
 | 1 | `cd contract && cargo test --lib` | `test result: ok. 58 passed` | Rust ≥ 1.95 |
-| 2 | `cd web && npm ci --legacy-peer-deps && npm test` | `Tests 47 passed (47)`, 10 files | Node ≥ 20.9 |
+| 2 | `cd web && npm ci --legacy-peer-deps && npm test` | `Tests 66 passed (66)`, 11 files | Node ≥ 20.9 |
 | 3 | `npm run typecheck && npm run lint` | both clean | |
 | 4 | `npm run verify` | `11/11 claims hold`, each with how it was checked | network (public RPCs only) |
 | 5 | `npm run build` (after `cp .env.example .env.local`) | a production build; the app runs read-only without keys | |
@@ -151,7 +151,7 @@ Almost nothing, and nothing it keeps. The full list, with the files to check, is
 - **No account, no tracking, no database.** No email or password. No cookies, analytics, ad pixels or session recording: none is in [`web/package.json`](web/package.json). The server writes nothing to disk; its only logging is `console.error` for unexpected errors ([`respond.ts`](web/src/server/respond.ts)).
 - **Five things stay in your browser:** the theme, your preferences (watchlist, recent tokens, pasted wallets), a burial in progress, the throwaway wallet's key (made and used only in the browser), and which NEAR wallet you chose.
 - **The server sees what each action needs, briefly.** A scanned wallet address goes to a Solana RPC (or Blockscout for Base) from our server, not your browser, and its holdings stay in memory for under a minute. Token lookups go to DexScreener, GeckoTerminal, Jupiter, RugCheck and honeypot.is. NEAR Intents quotes use placeholder addresses, never yours. Vercel, the host, keeps its own request logs.
-- **Your browser talks to some services directly:** public RPCs (FastNEAR, Solana, and Base on `/verify`) and the hosts of token logos. Those see your IP address. The Referrer-Policy keeps page paths, including any wallet address in them, from third parties.
+- **Your browser talks to some services directly:** public RPCs (FastNEAR, Solana, and Base on `/verify`). Those see your IP address. Token logos don't: our server fetches them through `/api/logo` and serves them from our domain, so DexScreener's image CDN and IPFS gateways see our server instead of you ([`logo.ts`](web/src/server/logo.ts)). The Referrer-Policy keeps page paths, including any wallet address in them, from third parties.
 - **On-chain is public, by design.** A burial is a Solana transfer, and a grave is owned by a NEAR implicit account derived from your wallet key. Anyone can link a wallet to its graves, $BONES, epitaphs, candles and payouts. There is no private mode.
 
 ## $BONES: a token whose supply follows the dead
@@ -419,6 +419,7 @@ The judged submission doesn't change: it is the [`hackathon-submission`](https:/
 - **A domain:** https://necropolis.wtf.
 - **For users:** a [guide](https://necropolis.wtf/guide), [what you own and how to check it](#your-keys-your-graves), [what the app knows about you](#what-necropolis-knows-about-you), and NEAR Intents cash-out quotes on token pages. These are app changes on `main`; the contract they run against is still the locked v1.
 - **A NEAR AI second opinion,** on whenever the site has a NEAR AI Cloud key. On a token page, an AI coroner (GLM-5.3 Flash) reads the same evidence as the death model inside an Intel TDX enclave with confidential NVIDIA GPUs, and signs its answer there. The app checks that the signature covers the exact request and reply, that the signing key is the one the enclave attested with a fresh nonce, and that Intel signed the attestation, up to a pinned Intel root certificate. Your browser can re-run every check except the certificate chain, and download the proof. Not checked in-app: Intel's patch status for the platform, certificate revocation and the GPU evidence. It is an opinion only: no burial or rising depends on it.
+- **Token logos come from our domain.** Logo hosts used to see the IP address of everyone who opened a token page. Now the server fetches each logo and passes it on. It fetches https only, on the default port, and never from a private or internal address: every address a host name resolves to is checked when the connection opens, so a name can't switch to an internal address after the check, and each of up to three redirects is checked again. The bytes must be an image (the host's Content-Type isn't trusted), 2 MB at most, and other sites can't embed the proxy's images. Some IPFS gateways, ipfs.io among them, challenge any client that isn't a browser, so for IPFS logos the server asks other public gateways for the same content hash. An unused open `next/image` setting that would have resized any image on the web for anyone is gone too.
 
 Next: get a market read through on v2, then lock it the way v1 is locked, and move the app to it.
 
