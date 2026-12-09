@@ -5,6 +5,8 @@
  * anything a browser couldn't load anyway, so the caller can show initials.
  */
 export const LOGO_PROXY = "/api/logo";
+/** Pixels to ask resizing CDNs for: twice the largest TokenGlyph (64 px). */
+export const LOGO_PX = 128;
 
 export function logoSrc(src: string | null | undefined): string | null {
   const s = src?.trim();
@@ -28,5 +30,13 @@ export function logoSrc(src: string | null | undefined): string | null {
   // Browsers upgrade http images on an https page anyway; the proxy is https only.
   if (url.protocol === "http:") url.protocol = "https:";
   if (url.protocol !== "https:") return null;
+  // DexScreener's image CDN resizes on request, and its URLs ask for 800 px:
+  // an animated logo at that size can pass the proxy's 2 MB cap. A glyph is
+  // at most 64 px, so ask for 128 (sharp at 2x) in whatever format suits.
+  if (url.hostname === "cdn.dexscreener.com" && url.pathname.startsWith("/cms/images/")) {
+    url.searchParams.set("width", String(LOGO_PX));
+    url.searchParams.set("height", String(LOGO_PX));
+    url.searchParams.set("format", "auto");
+  }
   return `${LOGO_PROXY}?u=${encodeURIComponent(url.toString())}`;
 }
