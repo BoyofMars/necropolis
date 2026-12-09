@@ -3,7 +3,8 @@
  *
  * A rising pays a grave's owner in the coin itself. If the coin is listed on
  * NEAR Intents, one deposit can swap that payout into USDC on another chain,
- * settled by NEAR's solver network. Necropolis only shows dry-run quotes.
+ * settled by NEAR's solver network. Token pages show dry-run quotes to anyone,
+ * and a holder can take a live one and send from their own wallet.
  */
 
 export type CashoutDestinationId = "usdc-sol" | "usdc-base" | "usdc-near" | "usdc-arb";
@@ -15,13 +16,15 @@ export interface CashoutDestination {
   /** NEAR Intents asset id of the USDC it pays out in. */
   assetId: string;
   decimals: number;
+  /** Block explorer page for a transaction on this chain. */
+  txUrl: (hash: string) => string;
 }
 
 export const CASHOUT_DESTINATIONS: CashoutDestination[] = [
-  { id: "usdc-sol", chain: "Solana", label: "USDC on Solana", assetId: "nep141:sol-5ce3bf3a31af18be40ba30f721101b4341690186.omft.near", decimals: 6 },
-  { id: "usdc-base", chain: "Base", label: "USDC on Base", assetId: "nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near", decimals: 6 },
-  { id: "usdc-near", chain: "NEAR", label: "USDC on NEAR", assetId: "nep141:17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1", decimals: 6 },
-  { id: "usdc-arb", chain: "Arbitrum", label: "USDC on Arbitrum", assetId: "nep141:arb-0xaf88d065e77c8cc2239327c5edb3a432268e5831.omft.near", decimals: 6 },
+  { id: "usdc-sol", chain: "Solana", label: "USDC on Solana", assetId: "nep141:sol-5ce3bf3a31af18be40ba30f721101b4341690186.omft.near", decimals: 6, txUrl: (h) => `https://solscan.io/tx/${h}` },
+  { id: "usdc-base", chain: "Base", label: "USDC on Base", assetId: "nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near", decimals: 6, txUrl: (h) => `https://base.blockscout.com/tx/${h}` },
+  { id: "usdc-near", chain: "NEAR", label: "USDC on NEAR", assetId: "nep141:17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1", decimals: 6, txUrl: (h) => `https://nearblocks.io/txns/${h}` },
+  { id: "usdc-arb", chain: "Arbitrum", label: "USDC on Arbitrum", assetId: "nep141:arb-0xaf88d065e77c8cc2239327c5edb3a432268e5831.omft.near", decimals: 6, txUrl: (h) => `https://arbitrum.blockscout.com/tx/${h}` },
 ];
 
 export const CASHOUT_SIZES_USD = [50, 100, 1000];
