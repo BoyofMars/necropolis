@@ -2,6 +2,7 @@
 //! coin a holder buries with `ft_transfer_call`. near-contract-standards does
 //! all the work; nothing here is specific to Necropolis.
 
+use near_contract_standards::fungible_token::metadata::{FT_METADATA_SPEC, FungibleTokenMetadata, FungibleTokenMetadataProvider};
 use near_contract_standards::fungible_token::{FungibleToken, FungibleTokenCore, FungibleTokenResolver};
 use near_contract_standards::storage_management::{StorageBalance, StorageBalanceBounds, StorageManagement};
 use near_sdk::json_types::U128;
@@ -27,6 +28,21 @@ impl Contract {
         token.internal_register_account(&owner_id);
         token.internal_deposit(&owner_id, total_supply.0);
         Self { token }
+    }
+}
+
+#[near]
+impl FungibleTokenMetadataProvider for Contract {
+    fn ft_metadata(&self) -> FungibleTokenMetadata {
+        FungibleTokenMetadata {
+            spec: FT_METADATA_SPEC.to_string(),
+            name: "Necropolis Test Coin".to_string(),
+            symbol: "DEAD".to_string(),
+            icon: None,
+            reference: None,
+            reference_hash: None,
+            decimals: 18,
+        }
     }
 }
 
