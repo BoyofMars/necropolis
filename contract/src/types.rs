@@ -3,7 +3,9 @@ use near_sdk::json_types::{U64, U128};
 use near_sdk::{AccountId, near};
 
 /// Origin chains a grave can live on. The MPC testnet verifies Solana devnet
-/// and Base Sepolia; mainnet verifies Solana and Base mainnet.
+/// and Base Sepolia; mainnet verifies Solana and Base mainnet. `Near` is the
+/// network this contract runs on, whichever that is: NEAR tokens need no MPC
+/// verification (see `near.rs`).
 #[near(serializers = [borsh, json])]
 #[serde(rename_all = "kebab-case")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -12,6 +14,8 @@ pub enum Chain {
     Base,
     SolDevnet,
     BaseSepolia,
+    // appended, so graves and plots stored before it keep their encoding
+    Near,
 }
 
 impl Chain {
@@ -21,10 +25,19 @@ impl Chain {
             Chain::Base => "base",
             Chain::SolDevnet => "sol-devnet",
             Chain::BaseSepolia => "base-sepolia",
+            Chain::Near => "near",
         }
     }
     pub fn is_solana(&self) -> bool {
         matches!(self, Chain::Sol | Chain::SolDevnet)
+    }
+    pub fn is_near(&self) -> bool {
+        matches!(self, Chain::Near)
+    }
+    /// Whether addresses on the two chains look alike: Solana with Solana,
+    /// EVM with EVM, NEAR with NEAR.
+    pub fn same_family(&self, other: Chain) -> bool {
+        self.is_solana() == other.is_solana() && self.is_near() == other.is_near()
     }
     pub fn is_testnet(&self) -> bool {
         matches!(self, Chain::SolDevnet | Chain::BaseSepolia)
@@ -330,6 +343,9 @@ pub enum DepositProof {
     },
     /// The ERC-20 Transfer log of the deposit.
     Evm { log: EvmLogArg },
+    /// A NEP-141 `ft_transfer_call` into this contract, at this block. NEAR
+    /// itself guarantees the tokens arrived. Only `ft_on_transfer` makes one.
+    Near { block_height: U64 },
 }
 
 #[near(serializers = [borsh, json])]

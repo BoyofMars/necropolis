@@ -267,7 +267,7 @@ fn raise_requires_risen_plot_and_ossuary() {
     let fee = || SolanaFee { fee_payer: SOL_OWNER_B.into(), blockhash: SOL_OWNER_A.into() };
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         ctx("anyone.testnet", 2_100);
-        c.raise_grave(0, Some(fee()), None);
+        c.raise_grave(0, Some(fee()), None, None, None);
     }));
     assert!(r.is_err(), "cannot raise a resting plot");
 
@@ -278,7 +278,7 @@ fn raise_requires_risen_plot_and_ossuary() {
     }
     c.ossuaries.insert(Chain::SolDevnet, "11111111111111111111111111111112".into());
     ctx("anyone.testnet", 11_000);
-    c.raise_grave(0, Some(fee()), None);
+    c.raise_grave(0, Some(fee()), None, None, None);
     let p = c.get_payout("raise:0".into()).unwrap();
     assert_eq!(p.amounts[0].0, 800);
     assert_eq!(p.amounts[1].0, 200);
