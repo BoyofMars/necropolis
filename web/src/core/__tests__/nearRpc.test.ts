@@ -1,7 +1,7 @@
 import { KeyPair, KeyPairSigner, actions, baseEncode, createTransaction } from "near-api-js";
 import { InvalidTransactionError } from "near-api-js/rpc-errors";
 import { describe, expect, it, vi } from "vitest";
-import { reached, sendOrLookUp, txHashOf } from "@/server/nearRpc";
+import { TxLookupProvider, reached, sendOrLookUp, txHashOf } from "@/server/nearRpc";
 
 const HASH = "GEdGYQ6dxd9MmoSZcawf7nHwBbEFub3kQ4N6A8n9f4GQ";
 const FAST = { slowMs: 30, everyMs: 10, giveUpMs: 80 };
@@ -73,6 +73,19 @@ describe("a looked-up transaction", () => {
     expect(reached("EXECUTED_OPTIMISTIC", "FINAL")).toBe(false);
     expect(reached("INCLUDED_FINAL", "INCLUDED")).toBe(true);
     expect(reached(undefined, "NONE")).toBe(false);
+  });
+
+  it("is how the Sexton sends too, looking up sooner than its routes time out", async () => {
+    vi.stubEnv("SEXTON_NEAR_ACCOUNT", "necropolis-sexton.testnet");
+    vi.stubEnv("SEXTON_NEAR_PRIVATE_KEY", KeyPair.fromRandom("ed25519").toString());
+    try {
+      const { sextonNear, SEXTON_LOOK_UP } = await import("@/server/sexton");
+      expect(sextonNear().provider).toBeInstanceOf(TxLookupProvider);
+      // the shortest Sexton routes that send to NEAR allow 30 s
+      expect(SEXTON_LOOK_UP.slowMs).toBeLessThan(30_000);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("is found by the hash near-api-js signs", async () => {

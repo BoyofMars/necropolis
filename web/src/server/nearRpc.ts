@@ -98,7 +98,7 @@ export async function sendOrLookUp<T>(
   }
 }
 
-/** A JSON-RPC provider whose sends are checked by hash (see above). For the coroner runner. */
+/** A JSON-RPC provider whose sends are checked by hash (see above). The coroner runner and the Sexton send through it. */
 export class TxLookupProvider extends JsonRpcProvider {
   private readonly lookUps: JsonRpcProvider;
 
