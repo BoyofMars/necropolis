@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   appraisalWindowSecs,
   coronerAccounts,
+  isLateAnswer,
   NEAR_APPRAISAL_SECS,
   parseAppraisalKey,
   parseGravePath,
@@ -125,6 +126,47 @@ describe("when to report a plot's vital signs", () => {
 
   it("never files a report that isn't later than its last one", () => {
     expect(shouldReport([{ coroner: SEXTON, t: NOW + 30 }, { coroner: ME, t: NOW + 1_000 }], ME, Q, NOW)).toBe(false);
+  });
+});
+
+describe("a report that answered the last round late", () => {
+  // From the v2 e2e run (necropolis-v2.testnet, quorum 3 of 4 within 90 s): the
+  // Sexton, coroner-2 and coroner-4 agreed on 1796909892 (DssRMK8f…, BeganStirring);
+  // coroner-3's answer, taken at 1796909893, landed after it (7MsAVfr3…). The
+  // other runners took it for a new round and agreed a StillStirring of their own
+  // 15 s later, without the Sexton (GEdGYQ6d…).
+  const q = { min_coroners: 3, max_report_age_secs: 90 };
+  const agreed = 1_796_909_892;
+  const late = [{ coroner: OTHER, t: agreed + 1 }];
+
+  it("is not a new moment to report on", () => {
+    expect(isLateAnswer(agreed + 1, agreed, q)).toBe(true);
+    expect(isLateAnswer(agreed - 5, agreed, q)).toBe(true);
+    expect(shouldReport(late, ME, q, agreed + 14, agreed)).toBe(false);
+    expect(shouldReport(late, SEXTON, q, agreed + 14, agreed)).toBe(false);
+  });
+
+  it("was answered before the fix", () => {
+    expect(shouldReport(late, ME, q, agreed + 14)).toBe(true);
+  });
+
+  it("doesn't hide the next round, which opens later than any late answer", () => {
+    // the Sexton's next séance, 125 s on: the late answer is still waiting beside it
+    const next = [...late, { coroner: SEXTON, t: agreed + 125 }];
+    expect(isLateAnswer(agreed + 125, agreed, q)).toBe(false);
+    expect(shouldReport(next, ME, q, agreed + 130, agreed)).toBe(true);
+  });
+
+  it("makes the coroner that filed it report the next round afresh", () => {
+    // a séance 60 s on (the route's spacing is 55 s): the late answer, 59 s
+    // older, is within 90 s of it, so the contract would count the stale report
+    const next = [...late, { coroner: SEXTON, t: agreed + 60 }];
+    expect(shouldReport(next, OTHER, q, agreed + 65)).toBe(false);
+    expect(shouldReport(next, OTHER, q, agreed + 65, agreed)).toBe(true);
+  });
+
+  it("only applies once the plot has an observation", () => {
+    expect(isLateAnswer(agreed, undefined, q)).toBe(false);
   });
 });
 

@@ -341,7 +341,14 @@ async function run(coroners: Coroner[]) {
       after = (await near.registry.plot(plotId))!;
     }
     const transition = transitionOf(before.state, after.state);
-    const completed = acts.find((a) => a.target === plotId && a.at >= started && a.outcome.startsWith("quorum met"));
+    const completer = () => acts.find((a) => a.target === plotId && a.at >= started && a.outcome.startsWith("quorum met"));
+    // The plot shows the observation before the completing coroner's RPC answers it, and that
+    // coroner prints only then: wait for its line, or the runners are stopped before it comes.
+    let completed = completer();
+    for (let w = 0; !completed && after.observations !== before.observations && w < 20; w++) {
+      await sleep(1_000);
+      completed = completer();
+    }
     log(`round ${i}: ${transition}${completed ? `, completed by ${short(completed.coroner)} ${completed.hash ?? ""}` : ""}; ${JSON.stringify(after.state)}`);
     if (transition === "no new observation") log("  the quorum didn't complete this round: see the coroner lines above");
     record(`séance ${i}: ${transition}`, [r.nearTx, completed?.hash]);
