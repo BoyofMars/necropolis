@@ -116,17 +116,36 @@ export interface WaitingReport {
 }
 
 /**
- * Whether `me` should report a plot's vital signs now: another coroner's
- * report is waiting, a report of ours taken now would describe the same
- * moment (the contract counts reports within `max_report_age_secs` of each
- * other), and no report of ours that already counts with it is waiting.
+ * Whether a waiting report is a late answer to the round the plot's last
+ * observation already agreed. A coroner answers a report only while it is
+ * younger than `max_report_age_secs - FRESHNESS_MARGIN_SECS` (`shouldReport`),
+ * and the agreed moment, the lower median of the counted times, is no earlier
+ * than the report that opened the round. So an answer that lands after the
+ * quorum is at most that long after the agreed moment. The contract still
+ * keeps it, and counts it toward the next quorum if it is later than the
+ * agreed moment, but it is not a new moment to report on.
  */
-export function shouldReport(waiting: WaitingReport[], me: string, q: QuorumJson, now: number): boolean {
+export function isLateAnswer(t: number, lastObservedT: number | undefined, q: QuorumJson): boolean {
+  return lastObservedT !== undefined && t - lastObservedT <= q.max_report_age_secs - FRESHNESS_MARGIN_SECS;
+}
+
+/**
+ * Whether `me` should report a plot's vital signs now: another coroner's
+ * report of a new moment is waiting, a report of ours taken now would
+ * describe the same moment (the contract counts reports within
+ * `max_report_age_secs` of each other), and no report of ours that already
+ * counts with it is waiting. `lastObservedT` is the plot's last observation
+ * time: reports that answered that round late (`isLateAnswer`) are ignored,
+ * so they don't open a round of their own.
+ */
+export function shouldReport(waiting: WaitingReport[], me: string, q: QuorumJson, now: number, lastObservedT?: number): boolean {
   const window = q.max_report_age_secs;
-  const others = waiting.filter((w) => w.coroner !== me && Math.abs(now - w.t) <= window - FRESHNESS_MARGIN_SECS);
+  const current = waiting.filter((w) => !isLateAnswer(w.t, lastObservedT, q));
+  const others = current.filter((w) => w.coroner !== me && Math.abs(now - w.t) <= window - FRESHNESS_MARGIN_SECS);
   if (others.length === 0) return false;
-  const mine = waiting.find((w) => w.coroner === me);
+  const mine = current.find((w) => w.coroner === me);
   if (mine && others.some((o) => Math.abs(mine.t - o.t) <= window)) return false;
-  // the contract only accepts a coroner's reports in time order
-  return !mine || now > mine.t;
+  // the contract only accepts a coroner's reports in time order, late answers included
+  const stored = waiting.find((w) => w.coroner === me);
+  return !stored || now > stored.t;
 }
