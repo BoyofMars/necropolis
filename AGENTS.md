@@ -10,11 +10,11 @@ Requirements: Rust (stable, ≥ 1.95) and Node ≥ 20.9 (CI uses 22).
 # 1. Contract: 58 unit tests, incl. three live MPC attestation vectors and the sale-mid-payout cases
 cd contract && cargo test --lib
 
-# 2. App: typecheck, lint, 86 unit tests (death model, rite, derivation, simulation, signed-message formats, NEP-413, cash-out sizing, 1Click quote signatures, the cash-out relay guard, NEAR AI proofs, logo-proxy fences, MPC read anchors)
+# 2. App: typecheck, lint, 105 unit tests (death model, rite, derivation, simulation, signed-message formats, NEP-413, cash-out sizing, 1Click quote signatures, the cash-out relay guard, NEAR AI proofs, logo-proxy fences, MPC read anchors, share tags, the v2 judge desk's log reading)
 cd ../web && npm ci --legacy-peer-deps && npm run typecheck && npm run lint && npm test
 
 # 3. Live state: re-checks every testnet claim in the README from public RPCs only
-npm run verify          # expect "11/11 claims hold"
+npm run verify          # expect "11/11 claims hold" for v1, then v2's own score (v2 isn't locked: that line is a note)
 
 # 4. Optional: production build; the app runs read-only without keys
 cp .env.example .env.local && npm run build
@@ -76,4 +76,4 @@ Test names worth reading (`contract/src/tests.rs`): `a_sale_in_the_middle_of_a_p
 - App: https://necropolis.wtf (testnet). Judge desk: `/verify`.
 - Demo video: https://x.com/theboyofmars/status/2121242115124392330
 - Contract: `necropolis.testnet` (locked, 0 access keys). MPC signer: `v1.signer-prod.testnet`.
-- Since the hackathon: a v2 contract on the `v2` branch (more markets read by NEAR MPC, a coroner quorum, NEAR-coin burials by `ft_transfer_call`, raises into a signed one-time recipient), running on NEAR testnet as `necropolis-v2.testnet` with four coroners, three required, and the review's fixes. Two plots have risen on it; it is not locked and not used by the production app. This file and `/verify` cover the judged build. See the README's [Since the hackathon](README.md#since-the-hackathon).
+- Since the hackathon: a v2 contract on the `v2` branch (more markets read by NEAR MPC, a coroner quorum, NEAR-coin burials by `ft_transfer_call`, raises into a signed one-time recipient), running on NEAR testnet as `necropolis-v2.testnet` with four coroners, three required, and the review's fixes. Five plots have risen on it; it is not locked and not used by the production app. This file covers the judged build; `/verify` and `npm run verify` also check v2's claims, scored apart ([`web/src/core/verify-v2.ts`](web/src/core/verify-v2.ts), with the rising transactions in [`web/testnet-v2-risings.json`](web/testnet-v2-risings.json)). See the README's [Since the hackathon](README.md#since-the-hackathon).
