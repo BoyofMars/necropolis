@@ -1,0 +1,11 @@
+{
+  "contract": "necropolis-v2.testnet",
+  "about": "One transaction per v2 rising: the one in which the coroner quorum agreed and the plot rose. /verify and npm run verify read each from a NEAR archival node.",
+  "risings": [
+    { "event_id": 0, "symbol": "NGMI", "tx": "9nuVCtnJiUcBNW1xCfTtnfkJFZKRng9cNtduTWHCRSTq", "sender": "necropolis-coroner-2.testnet" },
+    { "event_id": 1, "symbol": "DEAD", "tx": "3aiGsQ1XosxrrvgnLyToiePsEiFp7g9xLx6UfGVLMTc6", "sender": "necropolis-sexton.testnet" },
+    { "event_id": 2, "symbol": "HOPIUM", "tx": "FFaJTyoK9sgXAbDizRhhGoBYZ3ojYBWpU9m2ZN41SEu4", "sender": "necropolis-coroner-4.testnet" },
+    { "event_id": 3, "symbol": "FUMBLE", "tx": "8ruHb7XXcs1E6962hvuaKsB6WvcHCTYAB9c5g1FUa3An", "sender": "necropolis-coroner-4.testnet" },
+    { "event_id": 4, "symbol": "LAZARUS", "tx": "Ef6YJrndjbcc6GeuFYkNCxdEhGFtVjPvEDPck1FJ9c9o", "sender": "necropolis-coroner-2.testnet" }
+  ]
+}
