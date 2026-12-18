@@ -70,6 +70,7 @@ async function main() {
   const { solanaRpcUrl } = await import("../src/server/providers");
   const { coronerTick } = await import("../src/server/coroner");
   const { callerFor } = await import("../src/server/sexton");
+  const { TxLookupProvider } = await import("../src/server/nearRpc");
 
   // The contract runs v2 and counts every one of these accounts as a coroner.
   const quorum = await nearView<{ min_coroners: number; max_report_age_secs: number }>("get_quorum").catch((e: Error) => {
@@ -98,7 +99,9 @@ async function main() {
       const permission = access.result?.permission;
       if (!permission) throw new Error(`The key for ${account} is not on the account.`);
       if (permission !== "FullAccess" && permission.FunctionCall.receiver_id !== contract) throw new Error(`The key for ${account} cannot call ${contract}.`);
-      return { account, call: callerFor(new Account(account, NEAR_RPC, key as ConstructorParameters<typeof Account>[2])) };
+      // an RPC error on a send is checked against the chain before it counts as a failure
+      const provider = new TxLookupProvider(NEAR_RPC);
+      return { account, call: callerFor(new Account(account, provider, key as ConstructorParameters<typeof Account>[2])) };
     }),
   );
 

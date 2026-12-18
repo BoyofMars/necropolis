@@ -13,6 +13,7 @@ import bs58 from "bs58";
 import { Account, type KeyPairString } from "near-api-js";
 import { privateKeyToAccount } from "viem/accounts";
 import { CONTRACT_ID, NEAR_RPC } from "@/core/near";
+import { TxLookupProvider, type LookUpTiming } from "./nearRpc";
 
 export class SextonConfigError extends Error {}
 
@@ -22,14 +23,21 @@ function need(name: string): string {
   return v;
 }
 
+/**
+ * The Sexton's routes may run 30 to 60 s (`maxDuration`), so it looks a slow
+ * send up sooner than a coroner does. A send that legitimately takes longer,
+ * such as one waiting on the MPC network, isn't cut short: a looked-up
+ * transaction counts only once it has executed.
+ */
+export const SEXTON_LOOK_UP: LookUpTiming = { slowMs: 10_000, everyMs: 3_000, giveUpMs: 45_000 };
+
 let nearAccount: Account | null = null;
 export function sextonNear(): Account {
   if (!nearAccount) {
-    nearAccount = new Account(
-      need("SEXTON_NEAR_ACCOUNT"),
-      process.env.NEAR_RPC_URL ?? NEAR_RPC,
-      need("SEXTON_NEAR_PRIVATE_KEY") as KeyPairString,
-    );
+    const id = need("SEXTON_NEAR_ACCOUNT");
+    const key = need("SEXTON_NEAR_PRIVATE_KEY") as KeyPairString;
+    // an RPC error on a send is checked against the chain before it counts as a failure
+    nearAccount = new Account(id, new TxLookupProvider(process.env.NEAR_RPC_URL ?? NEAR_RPC, SEXTON_LOOK_UP), key);
   }
   return nearAccount;
 }

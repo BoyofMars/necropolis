@@ -189,17 +189,18 @@ export async function coronerTick(o: CoronerOptions): Promise<CoronerAction[]> {
       if (res.failure) act(`refused: ${panicOf(res.failure)}`, res.hash);
       else act(parseEvents(res.logs).some((e) => e.event === "appraisal_reported") ? "appraisal recorded" : "sent", res.hash);
     } catch (e) {
-      act(`error: ${(e as Error).message}`);
+      act(`error: ${(e as Error).message}`, (e as { nearTx?: string }).nearTx || undefined);
     }
   }
 
   for (const plotId of waitingOn(reportKeys.map(parseReportKey), (e) => e.plotId, o.me)) {
     try {
       const waiting = await nearView<{ coroner: string; observation: ObservationJson }[]>("get_vitals_reports", { plot_id: plotId });
-      const now = Math.floor(Date.now() / 1000);
-      if (!shouldReport(waiting.map((w) => ({ coroner: w.coroner, t: Number(w.observation.t) })), o.me, q, now)) continue;
       const plot = await registry.plot(plotId);
       if (!plot || plot.state.kind === "RISEN") continue;
+      const now = Math.floor(Date.now() / 1000);
+      const lastObservedT = plot.last_observation ? Number(plot.last_observation.t) : undefined;
+      if (!shouldReport(waiting.map((w) => ({ coroner: w.coroner, t: Number(w.observation.t) })), o.me, q, now, lastObservedT)) continue;
       if (CHAINS[plot.chain as ChainId].network !== "testnet") {
         actions.push({ kind: "observe", target: plotId, outcome: "skipped: vital signs come from the testnet simulation only" });
         continue;
