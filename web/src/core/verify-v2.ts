@@ -220,6 +220,8 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 export function sameAddress(family: "solana" | "evm", a: string, b: string): boolean {
   return family === "evm" ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
+/** A family whose addresses are MPC-derived; a NEAR coin's grave is the contract itself. */
+const isDerived = (family: string | undefined): family is "solana" | "evm" => family === "solana" || family === "evm";
 const list = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 const short = (account: string) => account.replace(/\.testnet$/, "");
 
@@ -381,7 +383,7 @@ export async function runV2Checks(): Promise<Check[]> {
       "Re-derive each grave_address offline from (necropolis-v2, path) and the MPC root key; a NEAR-coin grave's address is the contract",
       async () => {
         const bad = [
-          ...foreign.filter(({ g, family }) => !family || !sameAddress(family, deriveAddress(family, NETWORK, V2, g.path), g.grave_address)).map((x) => x.g),
+          ...foreign.filter(({ g, family }) => !isDerived(family) || !sameAddress(family, deriveAddress(family, NETWORK, V2, g.path), g.grave_address)).map((x) => x.g),
           ...nearCoin.filter((g) => g.grave_address !== V2),
         ];
         const counts = [
@@ -402,7 +404,10 @@ export async function runV2Checks(): Promise<Check[]> {
       const chains: ContractChain[] = ["sol-devnet", "base-sepolia"];
       const rows = await Promise.all(chains.map(async (c) => ({ c, stored: await view<string | null>("get_ossuary", { chain: c }) })));
       const set = rows.filter((r) => r.stored);
-      const bad = set.filter((r) => !sameAddress(CHAINS[r.c].family, deriveAddress(CHAINS[r.c].family, NETWORK, V2, ossuaryPath(r.c)), r.stored!));
+      const bad = set.filter((r) => {
+        const family = CHAINS[r.c].family;
+        return !isDerived(family) || !sameAddress(family, deriveAddress(family, NETWORK, V2, ossuaryPath(r.c)), r.stored!);
+      });
       return {
         status: set.length > 0 && bad.length === 0 ? "pass" : "fail",
         detail: `${set.map((r) => r.c).join(", ")}: ${bad.length === 0 ? "all match" : `mismatch on ${bad.map((r) => r.c).join(", ")}`}.`,
