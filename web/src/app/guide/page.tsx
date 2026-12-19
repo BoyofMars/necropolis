@@ -4,11 +4,12 @@ import { BRAND } from "@/brand";
 import { THRESHOLDS } from "@/core/death";
 import { MAINNET_TERMS } from "@/core/resurrection";
 import { ButtonLink } from "@/components/ui";
+import { pageShareMeta } from "@/core/share";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = pageShareMeta("guide", {
   title: "Guide",
   description: "How to use Necropolis: find the dead in your wallet, bury a bag, look after your grave, collect when a coin comes back, and check every claim yourself.",
-};
+});
 
 const fmt = (n: number) => (n >= 1000 ? `$${(n / 1000).toLocaleString()}k` : `$${n}`);
 

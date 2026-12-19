@@ -4,7 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { Button, Panel, cx } from "@/components/ui";
 import { runChecks, summarize, type Check } from "@/core/verify";
-import { nearTxUrl } from "@/core/near";
+import { V2_CONTRACT_ID, runV2Checks } from "@/core/verify-v2";
+import { nearAccountUrl, nearTxUrl } from "@/core/near";
 import refused from "../../../testnet-refused.json";
 
 const ICON: Record<Check["status"], { glyph: string; cls: string; label: string }> = {
@@ -19,14 +20,86 @@ interface Refusal {
   tx: string;
 }
 
+/** One desk's checks: a score, a re-run button and every claim with how to check it by hand. */
+function CheckPanel({ checks, loading, fetching, error, rows, onRerun, className }: {
+  checks: Check[] | undefined;
+  loading: boolean;
+  fetching: boolean;
+  error: Error | null;
+  rows: number;
+  onRerun: () => void;
+  className?: string;
+}) {
+  const s = checks ? summarize(checks) : null;
+  return (
+    <Panel className={cx("overflow-hidden", className)}>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4">
+        <div className="font-display text-2xl text-bone tabular">
+          {s ? (
+            <>
+              <span className={s.passed === s.total ? "text-alive" : "text-danger"}>{s.passed}</span>/{s.total} claims hold
+              {s.notes > 0 && <span className="ml-2 font-sans text-sm text-bone-3">+ {s.notes === 1 ? "1 note" : `${s.notes} notes`}</span>}
+            </>
+          ) : error && !fetching ? (
+            <span className="text-danger">Couldn&rsquo;t reach NEAR</span>
+          ) : loading ? (
+            "Checking…"
+          ) : (
+            "Waiting for the checks above…"
+          )}
+        </div>
+        <Button size="sm" variant="ghost" disabled={fetching || (!checks && !error)} onClick={onRerun}>
+          {fetching ? "Checking…" : "Run again"}
+        </Button>
+      </div>
+      {error && !checks && !fetching && <p className="px-6 py-4 text-sm text-bone-3">{error.message}. A public RPC may be rate-limiting this browser: try again in a minute.</p>}
+      <ul className="divide-y divide-line">
+        {(checks ?? []).map((c) => (
+          <li key={c.id} className="grid grid-cols-[28px_1fr] gap-3 px-6 py-4">
+            <span
+              aria-label={ICON[c.status].label}
+              className={cx("mt-0.5 flex h-6 w-6 items-center justify-center rounded-full border text-sm font-bold", ICON[c.status].cls)}
+            >
+              {ICON[c.status].glyph}
+            </span>
+            <div className="min-w-0">
+              <div className="font-semibold text-bone">{c.claim}</div>
+              <div className="mt-0.5 text-sm text-bone-2">{c.detail}</div>
+              <div className="mt-1 break-words font-mono text-[11px] text-bone-4">{c.how}</div>
+              {c.link && (
+                <a
+                  href={c.link.href}
+                  className="mt-1 inline-block text-xs text-ember hover:underline"
+                  {...(c.link.href.startsWith("http") ? { target: "_blank", rel: "noreferrer" } : {})}
+                >
+                  {c.link.label} {c.link.href.startsWith("http") ? "↗" : "→"}
+                </a>
+              )}
+            </div>
+          </li>
+        ))}
+        {!checks &&
+          (loading || !error) &&
+          Array.from({ length: rows }, (_, i) => (
+            <li key={i} className="px-6 py-4">
+              <div className={cx("h-10", loading ? "skeleton" : "rounded-[8px] bg-loam-2/40")} />
+            </li>
+          ))}
+      </ul>
+    </Panel>
+  );
+}
+
 /**
  * The judge desk. Runs the same checks as `npm run verify`, in the browser,
  * against public RPCs; then lists attacks we sent to the contract on testnet
- * and the transactions in which it refused them.
+ * and the transactions in which it refused them. v2's checks run after v1's,
+ * so the two don't compete for the visitor's share of the public RPCs.
  */
 export function VerifyView() {
   const q = useQuery({ queryKey: ["verify"], queryFn: runChecks, staleTime: 60_000, refetchOnWindowFocus: false });
-  const s = q.data ? summarize(q.data) : null;
+  const v1Done = !q.isFetching && (q.isSuccess || q.isError);
+  const q2 = useQuery({ queryKey: ["verify-v2"], queryFn: runV2Checks, enabled: v1Done, staleTime: 60_000, refetchOnWindowFocus: false, retry: false });
   const attacks = (refused as { refusals: Refusal[] }).refusals;
 
   return (
@@ -42,54 +115,15 @@ export function VerifyView() {
         <span className="text-sm text-bone-3">runs the same checks in a terminal.</span>
       </div>
 
-      <Panel className="mt-8 overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4">
-          <div className="font-display text-2xl text-bone tabular">
-            {s ? (
-              <>
-                <span className={s.passed === s.total ? "text-alive" : "text-danger"}>{s.passed}</span>/{s.total} claims hold
-              </>
-            ) : (
-              "Checking…"
-            )}
-          </div>
-          <Button size="sm" variant="ghost" disabled={q.isFetching} onClick={() => q.refetch()}>
-            {q.isFetching ? "Checking…" : "Run again"}
-          </Button>
-        </div>
-        <ul className="divide-y divide-line">
-          {(q.data ?? []).map((c) => (
-            <li key={c.id} className="grid grid-cols-[28px_1fr] gap-3 px-6 py-4">
-              <span
-                aria-label={ICON[c.status].label}
-                className={cx("mt-0.5 flex h-6 w-6 items-center justify-center rounded-full border text-sm font-bold", ICON[c.status].cls)}
-              >
-                {ICON[c.status].glyph}
-              </span>
-              <div className="min-w-0">
-                <div className="font-semibold text-bone">{c.claim}</div>
-                <div className="mt-0.5 text-sm text-bone-2">{c.detail}</div>
-                <div className="mt-1 break-words font-mono text-[11px] text-bone-4">{c.how}</div>
-                {c.link && (
-                  <a
-                    href={c.link.href}
-                    className="mt-1 inline-block text-xs text-ember hover:underline"
-                    {...(c.link.href.startsWith("http") ? { target: "_blank", rel: "noreferrer" } : {})}
-                  >
-                    {c.link.label} {c.link.href.startsWith("http") ? "↗" : "→"}
-                  </a>
-                )}
-              </div>
-            </li>
-          ))}
-          {q.isLoading &&
-            Array.from({ length: 6 }, (_, i) => (
-              <li key={i} className="px-6 py-4">
-                <div className="skeleton h-10" />
-              </li>
-            ))}
-        </ul>
-      </Panel>
+      <CheckPanel
+        className="mt-8"
+        checks={q.data}
+        loading={q.isFetching}
+        fetching={q.isFetching}
+        error={q.error}
+        rows={6}
+        onRerun={() => q.refetch()}
+      />
 
       <Panel className="mt-6 overflow-hidden">
         <div className="border-b border-line px-6 py-4">
@@ -117,6 +151,31 @@ export function VerifyView() {
           </ul>
         )}
       </Panel>
+
+      <section aria-labelledby="v2-desk" className="mt-14">
+        <div className="eyebrow">Since the hackathon</div>
+        <h2 id="v2-desk" className="mt-2 font-display text-4xl leading-none text-bone">v2, checked the same way</h2>
+        <p className="mt-3 max-w-2xl text-bone-2">
+          v2 is the next contract: a coroner quorum, NEAR coins buried on NEAR, and raises into a one-time recipient. It runs on{" "}
+          <a href={nearAccountUrl(V2_CONTRACT_ID)} target="_blank" rel="noreferrer" className="font-mono text-sm text-ember hover:underline">
+            {V2_CONTRACT_ID}
+          </a>
+          , but this site still runs the locked contract above, and v2 isn&rsquo;t locked yet. These are the README&rsquo;s claims about it, read from the
+          chain by your browser once the checks above finish.
+        </p>
+        <p className="mt-2 max-w-2xl text-sm text-bone-3">
+          All four coroners are run by us for now, so the quorum shows how the contract combines reports, not independent operators.
+        </p>
+        <CheckPanel
+          className="mt-6"
+          checks={q2.data}
+          loading={q2.isFetching}
+          fetching={q2.isFetching}
+          error={q2.error}
+          rows={6}
+          onRerun={() => q2.refetch()}
+        />
+      </section>
 
       <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 text-sm">
         <Link href="/proof" className="text-ember hover:underline">

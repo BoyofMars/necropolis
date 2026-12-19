@@ -24,7 +24,7 @@ import {
 import refused from "../../testnet-refused.json";
 
 /** Old testnet transactions fall off regular nodes after a few days; judging is later. */
-const NEAR_ARCHIVAL_RPC =
+export const NEAR_ARCHIVAL_RPC =
   process.env.NEXT_PUBLIC_NEAR_ARCHIVAL_RPC ?? (NETWORK === "mainnet" ? "https://archival-rpc.mainnet.fastnear.com" : "https://archival-rpc.testnet.fastnear.com");
 
 interface Refusals {
@@ -44,17 +44,18 @@ export interface Check {
   link?: { label: string; href: string };
 }
 
-const SOLANA_RPC: Partial<Record<ChainId, string>> = {
+export const SOLANA_RPC: Partial<Record<ChainId, string>> = {
   "sol-devnet": process.env.NEXT_PUBLIC_SOLANA_DEVNET_RPC ?? "https://api.devnet.solana.com",
   sol: process.env.NEXT_PUBLIC_SOLANA_RPC ?? "https://api.mainnet-beta.solana.com",
 };
-const EVM_RPC: Partial<Record<ChainId, string>> = {
+export const EVM_RPC: Partial<Record<ChainId, string>> = {
   "base-sepolia": process.env.NEXT_PUBLIC_BASE_SEPOLIA_RPC ?? "https://sepolia.base.org",
   base: process.env.NEXT_PUBLIC_BASE_RPC ?? "https://mainnet.base.org",
 };
 
-async function jsonRpc<T>(url: string, method: string, params: unknown): Promise<T> {
+export async function jsonRpc<T>(url: string, method: string, params: unknown): Promise<T> {
   const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  if (res.status === 429) throw new Error("RPC rate limit (HTTP 429)");
   const j = (await res.json()) as { result?: T; error?: { message?: string } };
   if (j.error) throw new Error(j.error.message ?? "RPC error");
   return j.result as T;
@@ -70,7 +71,7 @@ async function allGraves(): Promise<GraveJson[]> {
 }
 
 /** Run one check; a thrown error is a failed check, never a crashed desk. */
-async function check(id: string, claim: string, how: string, f: () => Promise<Omit<Check, "id" | "claim" | "how">>): Promise<Check> {
+export async function check(id: string, claim: string, how: string, f: () => Promise<Omit<Check, "id" | "claim" | "how">>): Promise<Check> {
   try {
     return { id, claim, how, ...(await f()) };
   } catch (e) {
